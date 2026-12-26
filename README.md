@@ -1,4 +1,4 @@
-# Job Tracker API
+# HireTrack API
 
 A full-stack job application tracking backend built with **FastAPI**, **PostgreSQL**, and async **SQLAlchemy 2**, paired with a lightweight **Streamlit** dashboard. Supports hardened JWT authentication with server-side revocation, strict per-user ownership isolation, validated status transitions with atomic concurrency protection, filtered pagination, and summary analytics.
 
@@ -192,7 +192,7 @@ A ready-to-use [`requests.http`](requests.http) file is included in the reposito
 | Area | Details |
 | :--- | :--- |
 | **Secrets & configuration** | `SECRET_KEY` (>= 32 UTF-8 bytes) is mandatory with placeholder substrings rejected at startup, and `DATABASE_URL` is required outside Docker Compose (Compose constructs it from `POSTGRES_*` and defaults `ENV` to `dev`; set `ENV=prod` in production). `docker-compose.yml` requires both `SECRET_KEY` and `POSTGRES_PASSWORD` (URL-safe characters recommended). `.env` is excluded by both `.gitignore` and `.dockerignore`. |
-| **JWT claims & revocation** | Access tokens enforce `sub`, `iat`, `exp`, `typ="access"`, `iss="job-tracker-api"`, `aud="job-tracker-api"`, and integer `ver` matched against `users.token_version` so `POST /auth/logout` and `POST /auth/change-password` immediately invalidate all prior tokens. |
+| **JWT claims & revocation** | Access tokens enforce `sub`, `iat`, `exp`, `typ="access"`, `iss="hiretrack-api"`, `aud="hiretrack-api"`, and integer `ver` matched against `users.token_version` so `POST /auth/logout` and `POST /auth/change-password` immediately invalidate all prior tokens. |
 | **Timing-safe login & rate limiting** | Login performs password verification even when the email does not exist to mitigate user enumeration. Per-IP and per-account rate limits protect `/auth/register`, `/auth/login`, and `/auth/change-password`. |
 | **Strict validation & sanitized errors** | Request schemas reject unknown fields (`extra="forbid"`), NUL bytes, oversized notes/queries, invalid date bounds, and out-of-range pagination. Validation (`422`) responses strip `input`, `ctx`, and `url` fields so sensitive inputs are never echoed back. |
 | **HTTP hardening** | `TrustedHostMiddleware`, `MaxBodySizeMiddleware` (returning `413` on oversized sized or chunked payloads), and `SecurityHeadersMiddleware` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control`, `Permissions-Policy`, plus `Strict-Transport-Security` in `ENV=prod`). OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are disabled when `ENV=prod`. |
@@ -211,7 +211,7 @@ The GitHub Actions workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 
 ### Streamlit Dashboard (TextHyper Theme)
 
-![Job Tracker Dashboard](docs/dashboard.png)
+![HireTrack Dashboard](docs/dashboard.png)
 
 ### FastAPI Swagger UI
 

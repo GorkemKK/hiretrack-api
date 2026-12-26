@@ -141,7 +141,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     docs_enabled = app_settings.ENV != "prod"
 
     application = HardenedFastAPI(
-        title="Job Tracker API",
+        title="HireTrack API",
         version="0.1.0",
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,

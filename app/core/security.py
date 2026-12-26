@@ -6,8 +6,8 @@ from pwdlib import PasswordHash
 
 from app.core.config import settings
 
-TOKEN_ISSUER = "job-tracker-api"  # noqa: S105
-TOKEN_AUDIENCE = "job-tracker-api"  # noqa: S105
+TOKEN_ISSUER = "hiretrack-api"  # noqa: S105
+TOKEN_AUDIENCE = "hiretrack-api"  # noqa: S105
 TOKEN_TYPE_ACCESS = "access"  # noqa: S105
 
 password_hash = PasswordHash.recommended()

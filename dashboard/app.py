@@ -14,7 +14,7 @@ import httpx
 import pandas as pd
 import streamlit as st
 
-logger = logging.getLogger("job_tracker.dashboard")
+logger = logging.getLogger("hiretrack.dashboard")
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 REQUEST_TIMEOUT = 10.0
@@ -65,7 +65,7 @@ CLOSED_STATUSES = {"rejected", "ghosted"}
 
 
 class ApiError(Exception):
-    """Error raised when communicating with the Job Tracker API."""
+    """Error raised when communicating with the HireTrack API."""
 
     def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
@@ -1008,7 +1008,7 @@ def complete_login(email: str, password: str) -> None:
 def render_auth_sidebar() -> None:
     """Render authentication controls in the sidebar."""
     with st.sidebar:
-        st.title("Job Tracker")
+        st.title("HireTrack")
         st.caption("Pipeline Workspace")
         st.divider()
 
@@ -1103,7 +1103,7 @@ def render_welcome_view() -> None:
     """Render the unauthenticated landing screen."""
     api_ok = check_api_health()
     render_hero_banner(
-        kicker="Job Tracker · Editorial Desk",
+        kicker="HireTrack · Editorial Desk",
         title="Job Application Tracker",
         subtitle=(
             "Track your job applications, manage interview stages, inspect timeline events, "
@@ -1562,7 +1562,7 @@ def render_new_application_tab(token: str) -> None:
 
 def main() -> None:
     st.set_page_config(
-        page_title="Job Tracker Dashboard",
+        page_title="HireTrack Dashboard",
         page_icon="📋",
         layout="wide",
     )

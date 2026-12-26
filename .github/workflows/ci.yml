@@ -60,11 +60,11 @@ jobs:
           POSTGRES_USER: postgres
           # Ephemeral credential used solely for this disposable CI service container.
           POSTGRES_PASSWORD: ci_ephemeral_pg_password
-          POSTGRES_DB: job_tracker
+          POSTGRES_DB: hiretrack
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres -d job_tracker"
+          --health-cmd="pg_isready -U postgres -d hiretrack"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -88,7 +88,7 @@ jobs:
 
       - name: Run Alembic migrations and verify schema
         env:
-          DATABASE_URL: postgresql+asyncpg://postgres:ci_ephemeral_pg_password@localhost:5432/job_tracker
+          DATABASE_URL: postgresql+asyncpg://postgres:ci_ephemeral_pg_password@localhost:5432/hiretrack
         run: |
           alembic upgrade head
           alembic check
@@ -102,7 +102,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Build API Docker image
-        run: docker build -t job-tracker-api:ci .
+        run: docker build -t hiretrack-api:ci .
 
       - name: Build Dashboard Docker image
-        run: docker build -t job-tracker-dashboard:ci ./dashboard
+        run: docker build -t hiretrack-dashboard:ci ./dashboard

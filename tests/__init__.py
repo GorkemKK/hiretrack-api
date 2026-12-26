@@ -1,1 +1,1 @@
-"""Test suite for Job Tracker API."""
+"""Test suite for HireTrack API."""
