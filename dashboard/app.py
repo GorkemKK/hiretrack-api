@@ -171,21 +171,16 @@ def render_hero_banner(
         f"{tag_html}"
         "</div>"
     )
-    st.markdown(banner_html, unsafe_allow_html=True)
+    st.html(banner_html)
 
 
 def inject_texthyper_theme() -> None:
     """Inject TextHyper editorial design tokens, fonts, and component styling."""
-    st.markdown(
+    st.html(
         textwrap.dedent(
             """
-            <link rel="preconnect" href="https://fonts.googleapis.com" />
-            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-            <link
-                href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600;700&display=swap"
-                rel="stylesheet"
-            />
             <style>
+            @import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600;700&display=swap');
             :root {
                 --th-yellow: #FFDE4A;
                 --th-ink: #111111;
@@ -195,7 +190,6 @@ def inject_texthyper_theme() -> None:
                 --th-serif: 'Instrument Serif', Georgia, serif;
                 --th-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
             }
-
             /* App canvas & typography (keep Material icon spans untouched) */
             html, body, .stApp,
             [data-testid="stAppViewContainer"] {
@@ -203,42 +197,39 @@ def inject_texthyper_theme() -> None:
                 color: var(--th-ink);
                 font-family: var(--th-sans);
             }
-
             p, label, input, textarea, li, td, th,
             [data-testid="stMarkdownContainer"] p,
             [data-testid="stCaptionContainer"] {
                 font-family: var(--th-sans);
                 color: var(--th-ink);
             }
-
             [data-testid="stCaptionContainer"] p,
             .stCaption {
                 color: var(--th-muted);
             }
-
             [data-testid="stIconMaterial"],
             .material-symbols-rounded,
             .material-icons {
                 font-family: 'Material Symbols Rounded', 'Material Icons' !important;
             }
-
+            /* Hide overlapping form submission hints on inputs */
+            [data-testid="InputInstructions"] {
+                display: none !important;
+            }
             /* Clean top header matching editorial paper */
             [data-testid="stHeader"] {
                 background-color: var(--th-paper);
                 border-bottom: 1.5px solid rgba(17, 17, 17, 0.12);
             }
-
             [data-testid="stToolbar"] button,
             [data-testid="collapsedControl"] button {
                 color: var(--th-ink);
             }
-
             .block-container {
                 padding-top: 2.25rem;
                 padding-bottom: 3rem;
                 max-width: 1280px;
             }
-
             /* Editorial serif headings */
             h1, h2, h3, .th-hero-title {
                 font-family: var(--th-serif) !important;
@@ -247,17 +238,14 @@ def inject_texthyper_theme() -> None:
                 color: var(--th-ink) !important;
                 line-height: 1.08;
             }
-
             h2 {
                 font-size: 1.85rem !important;
                 margin-bottom: 0.45rem !important;
             }
-
             h3 {
                 font-size: 1.45rem !important;
                 margin-bottom: 0.35rem !important;
             }
-
             h4 {
                 font-family: var(--th-sans) !important;
                 font-weight: 700 !important;
@@ -267,38 +255,39 @@ def inject_texthyper_theme() -> None:
                 color: var(--th-ink) !important;
                 margin-bottom: 0.5rem !important;
             }
-
             /* Highlighter-yellow sidebar */
             [data-testid="stSidebar"],
             [data-testid="stSidebar"] > div:first-child {
                 background-color: var(--th-yellow);
                 color: var(--th-ink);
             }
-
             [data-testid="stSidebar"] {
                 border-right: 2px solid var(--th-ink);
             }
-
             [data-testid="stSidebar"] h1 {
                 font-size: 2.25rem !important;
                 margin-bottom: 0.15rem !important;
             }
-
             [data-testid="stSidebar"] code {
-                background-color: var(--th-white);
-                color: var(--th-ink);
-                border: 1.5px solid var(--th-ink);
+                background-color: #FFFFFF !important;
+                color: #111111 !important;
+                border: 1.5px solid #111111 !important;
                 border-radius: 6px;
                 padding: 0.1rem 0.35rem;
                 font-size: 0.78rem;
             }
-
             [data-testid="stSidebar"] hr {
                 border-color: var(--th-ink) !important;
                 border-top-width: 1.5px !important;
                 opacity: 0.35;
             }
-
+            [data-testid="stSidebar"] [data-testid="stForm"] {
+                background-color: var(--th-white);
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                padding: 1rem;
+            }
             /* Signature TextHyper hero & badges */
             .th-hero {
                 background-color: var(--th-yellow);
@@ -313,7 +302,6 @@ def inject_texthyper_theme() -> None:
                 gap: 1rem;
                 flex-wrap: wrap;
             }
-
             .th-kicker {
                 display: inline-block;
                 background-color: var(--th-ink);
@@ -327,13 +315,11 @@ def inject_texthyper_theme() -> None:
                 border-radius: 999px;
                 margin-bottom: 0.6rem;
             }
-
             .th-hero-title {
                 font-size: clamp(2.1rem, 4.2vw, 3.1rem);
                 line-height: 1.02;
                 margin: 0 0 0.4rem 0;
             }
-
             .th-hero-sub {
                 font-family: var(--th-sans);
                 font-size: 0.96rem;
@@ -342,7 +328,6 @@ def inject_texthyper_theme() -> None:
                 max-width: 68ch;
                 line-height: 1.48;
             }
-
             .th-hero-tag {
                 background-color: var(--th-white);
                 color: var(--th-ink);
@@ -355,7 +340,6 @@ def inject_texthyper_theme() -> None:
                 font-weight: 600;
                 white-space: nowrap;
             }
-
             .th-badge {
                 display: inline-block;
                 border: 1.5px solid var(--th-ink);
@@ -369,7 +353,6 @@ def inject_texthyper_theme() -> None:
                 line-height: 1.3;
                 white-space: nowrap;
             }
-
             .th-sidebar-user {
                 background-color: var(--th-white);
                 border: 2px solid var(--th-ink);
@@ -379,7 +362,6 @@ def inject_texthyper_theme() -> None:
                 margin-bottom: 0.85rem;
                 word-break: break-word;
             }
-
             .th-sidebar-user-label {
                 font-family: var(--th-sans);
                 font-size: 0.7rem;
@@ -389,14 +371,12 @@ def inject_texthyper_theme() -> None:
                 color: var(--th-muted);
                 margin-bottom: 0.2rem;
             }
-
             .th-sidebar-user-email {
                 font-family: var(--th-sans);
                 font-size: 0.92rem;
                 font-weight: 600;
                 color: var(--th-ink);
             }
-
             .th-event-card {
                 background-color: var(--th-white);
                 border: 1.5px solid var(--th-ink);
@@ -405,7 +385,6 @@ def inject_texthyper_theme() -> None:
                 padding: 0.6rem 0.8rem;
                 margin-bottom: 0.55rem;
             }
-
             .th-event-header {
                 display: flex;
                 align-items: center;
@@ -413,7 +392,6 @@ def inject_texthyper_theme() -> None:
                 gap: 0.5rem;
                 flex-wrap: wrap;
             }
-
             .th-event-time {
                 font-family: var(--th-sans);
                 font-size: 0.76rem;
@@ -421,7 +399,6 @@ def inject_texthyper_theme() -> None:
                 color: var(--th-muted);
                 font-variant-numeric: tabular-nums;
             }
-
             .th-event-note {
                 font-family: var(--th-sans);
                 font-size: 0.88rem;
@@ -429,7 +406,6 @@ def inject_texthyper_theme() -> None:
                 margin-top: 0.35rem;
                 line-height: 1.4;
             }
-
             .th-page-pill {
                 text-align: center;
                 background-color: var(--th-white);
@@ -441,7 +417,6 @@ def inject_texthyper_theme() -> None:
                 font-weight: 600;
                 color: var(--th-ink);
             }
-
             /* KPI metric cards */
             [data-testid="stMetric"] {
                 background-color: var(--th-white);
@@ -450,7 +425,6 @@ def inject_texthyper_theme() -> None:
                 border-radius: 10px;
                 padding: 0.9rem 1.05rem;
             }
-
             [data-testid="stMetricLabel"] p {
                 font-family: var(--th-sans) !important;
                 font-size: 0.76rem !important;
@@ -459,7 +433,6 @@ def inject_texthyper_theme() -> None:
                 letter-spacing: 0.05em;
                 color: var(--th-muted) !important;
             }
-
             [data-testid="stMetricValue"] div {
                 font-family: var(--th-serif) !important;
                 font-size: 2.4rem !important;
@@ -467,7 +440,6 @@ def inject_texthyper_theme() -> None:
                 color: var(--th-ink) !important;
                 line-height: 1.05;
             }
-
             /* Chart cards */
             [data-testid="stVegaLiteChart"] {
                 background-color: var(--th-white);
@@ -476,7 +448,6 @@ def inject_texthyper_theme() -> None:
                 border-radius: 10px;
                 padding: 0.85rem 0.9rem 0.45rem 0.9rem;
             }
-
             /* Forms & Expanders */
             [data-testid="stForm"] {
                 background-color: var(--th-white);
@@ -485,7 +456,6 @@ def inject_texthyper_theme() -> None:
                 border-radius: 10px;
                 padding: 1.15rem;
             }
-
             [data-testid="stExpander"] {
                 background-color: var(--th-white);
                 border: 2px solid var(--th-ink);
@@ -493,20 +463,17 @@ def inject_texthyper_theme() -> None:
                 border-radius: 10px;
                 overflow: hidden;
             }
-
             [data-testid="stExpander"] details summary {
                 background-color: var(--th-white);
                 color: var(--th-ink);
                 font-weight: 600;
                 border-bottom: 1.5px solid rgba(17, 17, 17, 0.14);
             }
-
             [data-testid="stExpander"] details summary p {
                 font-family: var(--th-sans);
                 font-weight: 600;
                 color: var(--th-ink);
             }
-
             /* Dataframe wrapper */
             [data-testid="stDataFrame"] {
                 border: 2px solid var(--th-ink);
@@ -515,36 +482,50 @@ def inject_texthyper_theme() -> None:
                 overflow: hidden;
                 background-color: var(--th-white);
             }
-
-            /* Inputs, selects, textareas */
+            /* Inputs, selects, textareas (Streamlit >=1.40 BaseWeb & 1.69+ React Aria) */
             [data-baseweb="input"] > div,
             [data-baseweb="textarea"],
-            [data-baseweb="select"] > div {
-                background-color: var(--th-white) !important;
+            [data-baseweb="select"] > div,
+            [data-testid="stTextInputRootElement"],
+            [data-testid="stTextAreaRootElement"],
+            [data-testid="stSelectbox"] div:has(> input[role="combobox"]) {
+                background-color: #FFFFFF !important;
                 border: 1.5px solid var(--th-ink) !important;
                 border-radius: 8px !important;
-                color: var(--th-ink) !important;
+                color: #111111 !important;
             }
-
             [data-baseweb="input"] > div:focus-within,
             [data-baseweb="textarea"]:focus-within,
-            [data-baseweb="select"] > div:focus-within {
+            [data-baseweb="select"] > div:focus-within,
+            [data-testid="stTextInputRootElement"]:focus-within,
+            [data-testid="stTextAreaRootElement"]:focus-within,
+            [data-testid="stSelectbox"] div:has(> input[role="combobox"]):focus-within {
                 border-color: var(--th-ink) !important;
                 box-shadow: 2px 2px 0 var(--th-ink) !important;
             }
-
+            input,
+            textarea,
             [data-baseweb="input"] input,
-            [data-baseweb="textarea"] textarea {
-                color: var(--th-ink) !important;
-                background-color: transparent !important;
+            [data-baseweb="textarea"] textarea,
+            [data-testid="stTextInputRootElement"] input,
+            [data-testid="stTextAreaRootElement"] textarea {
+                color: #111111 !important;
+                background-color: #FFFFFF !important;
                 font-family: var(--th-sans);
             }
-
+            [data-baseweb="input"] button,
+            [data-testid="stTextInputRootElement"] button {
+                background-color: #FFFFFF !important;
+                color: #111111 !important;
+                border: none !important;
+                box-shadow: none !important;
+            }
+            input::placeholder,
+            textarea::placeholder,
             [data-baseweb="input"] input::placeholder,
             [data-baseweb="textarea"] textarea::placeholder {
                 color: #6B6B6B !important;
             }
-
             /* Buttons */
             button[data-testid="stBaseButton-primary"],
             button[data-testid="stBaseButton-primaryFormSubmit"],
@@ -557,14 +538,12 @@ def inject_texthyper_theme() -> None:
                 font-weight: 600;
                 transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease;
             }
-
             button[data-testid="stBaseButton-primary"] p,
             button[data-testid="stBaseButton-primaryFormSubmit"] p,
             button[kind="primary"] p {
                 color: inherit !important;
                 font-weight: 600;
             }
-
             button[data-testid="stBaseButton-primary"]:hover:not(:disabled),
             button[data-testid="stBaseButton-primaryFormSubmit"]:hover:not(:disabled),
             button[kind="primary"]:hover:not(:disabled) {
@@ -573,7 +552,6 @@ def inject_texthyper_theme() -> None:
                 transform: translate(-1px, -1px);
                 box-shadow: 3px 3px 0 var(--th-ink);
             }
-
             button[data-testid="stBaseButton-secondary"],
             button[data-testid="stBaseButton-secondaryFormSubmit"],
             button[kind="secondary"] {
@@ -585,14 +563,12 @@ def inject_texthyper_theme() -> None:
                 font-weight: 600;
                 transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease;
             }
-
             button[data-testid="stBaseButton-secondary"] p,
             button[data-testid="stBaseButton-secondaryFormSubmit"] p,
             button[kind="secondary"] p {
                 color: inherit !important;
                 font-weight: 600;
             }
-
             button[data-testid="stBaseButton-secondary"]:hover:not(:disabled),
             button[data-testid="stBaseButton-secondaryFormSubmit"]:hover:not(:disabled),
             button[kind="secondary"]:hover:not(:disabled) {
@@ -601,20 +577,19 @@ def inject_texthyper_theme() -> None:
                 transform: translate(-1px, -1px);
                 box-shadow: 3px 3px 0 var(--th-ink);
             }
-
             button:disabled {
                 opacity: 0.45 !important;
                 box-shadow: none !important;
             }
-
-            /* Tabs */
-            [data-baseweb="tab-list"] {
+            /* Tabs (BaseWeb & Streamlit 1.69+) */
+            [data-baseweb="tab-list"],
+            [data-testid="stTabs"] [role="tablist"] {
                 border-bottom: 2px solid var(--th-ink);
                 gap: 0.35rem;
                 margin-bottom: 0.75rem;
             }
-
-            [data-baseweb="tab"] {
+            [data-baseweb="tab"],
+            [data-testid="stTab"] {
                 background-color: var(--th-white) !important;
                 color: var(--th-muted) !important;
                 border: 1.5px solid var(--th-ink) !important;
@@ -624,22 +599,20 @@ def inject_texthyper_theme() -> None:
                 font-family: var(--th-sans);
                 font-weight: 600;
             }
-
-            [data-baseweb="tab"] p {
+            [data-baseweb="tab"] p,
+            [data-testid="stTab"] p {
                 color: inherit !important;
                 font-weight: 600;
             }
-
-            [data-baseweb="tab"][aria-selected="true"] {
+            [data-baseweb="tab"][aria-selected="true"],
+            [data-testid="stTab"][aria-selected="true"] {
                 background-color: var(--th-ink) !important;
                 color: var(--th-yellow) !important;
             }
-
             [data-baseweb="tab-highlight"],
             [data-baseweb="tab-border"] {
                 display: none !important;
             }
-
             /* Alerts & Dividers */
             [data-testid="stAlert"] {
                 border: 1.5px solid var(--th-ink) !important;
@@ -647,14 +620,12 @@ def inject_texthyper_theme() -> None:
                 box-shadow: 2px 2px 0 var(--th-ink);
                 color: var(--th-ink) !important;
             }
-
             hr {
                 border-top: 1.5px solid rgba(17, 17, 17, 0.22) !important;
             }
             </style>
             """
-        ).strip(),
-        unsafe_allow_html=True,
+        ).strip()
     )
 
 
@@ -761,14 +732,11 @@ def render_auth_sidebar() -> None:
             user_email = html.escape(
                 str(st.session_state.get("user_email") or "Authenticated user")
             )
-            st.markdown(
-                (
-                    '<div class="th-sidebar-user">'
-                    '<div class="th-sidebar-user-label">Signed in as</div>'
-                    f'<div class="th-sidebar-user-email">{user_email}</div>'
-                    "</div>"
-                ),
-                unsafe_allow_html=True,
+            st.html(
+                '<div class="th-sidebar-user">'
+                '<div class="th-sidebar-user-label">Signed in as</div>'
+                f'<div class="th-sidebar-user-email">{user_email}</div>'
+                "</div>"
             )
             if st.button("Logout", use_container_width=True, type="secondary"):
                 clear_auth(("info", "You have been logged out."))
@@ -959,17 +927,14 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
                             if ev_note
                             else ""
                         )
-                        st.markdown(
-                            (
-                                '<div class="th-event-card">'
-                                '<div class="th-event-header">'
-                                f"{render_status_badge(ev_raw_type)}"
-                                f'<span class="th-event-time">{ev_time}</span>'
-                                "</div>"
-                                f"{note_html}"
-                                "</div>"
-                            ),
-                            unsafe_allow_html=True,
+                        st.html(
+                            '<div class="th-event-card">'
+                            '<div class="th-event-header">'
+                            f"{render_status_badge(ev_raw_type)}"
+                            f'<span class="th-event-time">{ev_time}</span>'
+                            "</div>"
+                            f"{note_html}"
+                            "</div>"
                         )
 
         with right_col:
@@ -1109,10 +1074,7 @@ def render_applications_tab(token: str) -> None:
         st.session_state["page"] = page - 1
         st.session_state["confirm_delete_id"] = None
         st.rerun()
-    page_col.markdown(
-        f'<div class="th-page-pill">Page {page} / {total_pages}</div>',
-        unsafe_allow_html=True,
-    )
+    page_col.html(f'<div class="th-page-pill">Page {page} / {total_pages}</div>')
     if next_col.button("Next", disabled=page >= total_pages, use_container_width=True):
         st.session_state["page"] = page + 1
         st.session_state["confirm_delete_id"] = None
