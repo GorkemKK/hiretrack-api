@@ -3,7 +3,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from fastapi import HTTPException
 from fastapi import status as http_status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.applications.models import ALLOWED_TRANSITIONS, Application, ApplicationStatus, Event
@@ -87,6 +87,11 @@ async def list_applications(
     if status is not None:
         filters.append(Application.status == status)
     if company is not None:
+        if "\x00" in company:
+            raise HTTPException(
+                status_code=422,
+                detail="Company filter must not contain NUL bytes",
+            )
         company_term = company.strip()
         if company_term:
             filters.append(
@@ -132,7 +137,6 @@ async def update_application(
     application.salary_range = payload.salary_range
     application.note = payload.note
     application.url = payload.url
-    application.updated_at = datetime.now(UTC)
 
     await db.commit()
     await db.refresh(application)
@@ -156,19 +160,50 @@ async def update_application_status(
     application_id: uuid.UUID,
     payload: StatusUpdate,
 ) -> Application:
-    """Transition an application's status and append a matching timeline event."""
-    application = await get_application_for_user(db, user_id, application_id)
-    if payload.status not in ALLOWED_TRANSITIONS[application.status]:
+    """Transition an application's status atomically and append a matching timeline event."""
+    stmt = (
+        select(Application)
+        .where(
+            Application.id == application_id,
+            Application.user_id == user_id,
+        )
+        .with_for_update()
+    )
+    application = (await db.execute(stmt)).scalar_one_or_none()
+    if application is None:
         raise HTTPException(
-            status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid status transition from '{application.status}' to '{payload.status}'",
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
         )
 
-    application.status = payload.status
-    application.updated_at = datetime.now(UTC)
+    expected_status = application.status
+    if payload.status not in ALLOWED_TRANSITIONS[expected_status]:
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid status transition from '{expected_status}' to '{payload.status}'",
+        )
+
+    now = datetime.now(UTC)
+    result = await db.execute(
+        update(Application)
+        .where(
+            Application.id == application_id,
+            Application.user_id == user_id,
+            Application.status == expected_status,
+        )
+        .values(status=payload.status, updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(
+            status_code=http_status.HTTP_409_CONFLICT,
+            detail="Application status was modified concurrently. Please retry.",
+        )
+
     db.add(
         Event(
-            application_id=application.id,
+            application_id=application_id,
             type=payload.status,
             note=payload.note,
         )
@@ -186,6 +221,15 @@ async def create_event(
 ) -> Event:
     """Add a timeline event to an application owned by user_id."""
     application = await get_application_for_user(db, user_id, application_id)
+    if payload.type != application.status:
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Event type '{payload.type}' must match current application status "
+                f"'{application.status}'"
+            ),
+        )
+    application.updated_at = datetime.now(UTC)
     event = Event(
         application_id=application.id,
         type=payload.type,

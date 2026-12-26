@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
@@ -9,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import router as auth_router
 from app.auth import service as auth_service
 from app.core.config import settings
-from app.core.security import create_access_token, decode_access_token
+from app.core.security import (
+    TOKEN_AUDIENCE,
+    TOKEN_ISSUER,
+    TOKEN_TYPE_ACCESS,
+    create_access_token,
+    decode_access_token,
+)
 
 
 def test_get_current_user_reexported_from_router() -> None:
@@ -100,11 +107,22 @@ async def test_login_success_returns_bearer_jwt_with_matching_sub(client: AsyncC
     assert login_resp.status_code == 200
     body = login_resp.json()
     assert body["token_type"] == "bearer"
+    assert body["expires_in"] == settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
     token = body["access_token"]
     assert decode_access_token(token) == user_id
 
-    claims = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    claims = jwt.decode(
+        token,
+        settings.SECRET_KEY,
+        algorithms=[settings.ALGORITHM],
+        issuer=TOKEN_ISSUER,
+        audience=TOKEN_AUDIENCE,
+    )
     assert claims["sub"] == user_id
+    assert claims["typ"] == TOKEN_TYPE_ACCESS
+    assert claims["iss"] == TOKEN_ISSUER
+    assert claims["aud"] == TOKEN_AUDIENCE
+    assert claims["ver"] == 0
     assert "iat" in claims
     assert "exp" in claims
 
@@ -188,9 +206,18 @@ async def test_auth_me_expired_token_returns_401(client: AsyncClient) -> None:
 
 
 async def test_auth_me_wrong_signature_returns_401(client: AsyncClient) -> None:
+    now = datetime.now(UTC)
     forged_token = jwt.encode(
-        {"sub": str(uuid.uuid4())},
-        "a-completely-different-secret-key-at-least-32-bytes",
+        {
+            "sub": str(uuid.uuid4()),
+            "iat": now,
+            "exp": now + timedelta(minutes=30),
+            "typ": TOKEN_TYPE_ACCESS,
+            "iss": TOKEN_ISSUER,
+            "aud": TOKEN_AUDIENCE,
+            "ver": 0,
+        },
+        "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0",
         algorithm="HS256",
     )
     response = await client.get("/auth/me", headers={"Authorization": f"Bearer {forged_token}"})

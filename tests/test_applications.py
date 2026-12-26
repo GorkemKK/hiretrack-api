@@ -37,6 +37,12 @@ async def test_health_endpoint(client: AsyncClient) -> None:
     ("method", "path", "json_body"),
     [
         ("GET", "/auth/me", None),
+        ("POST", "/auth/logout", None),
+        (
+            "POST",
+            "/auth/change-password",
+            {"current_password": "OldPassword1!", "new_password": "NewPassword1!"},
+        ),
         ("GET", "/applications", None),
         ("POST", "/applications", {"company": "Acme", "role": "SWE"}),
         ("GET", f"/applications/{uuid.uuid4()}", None),
@@ -68,7 +74,6 @@ async def test_crud_lifecycle_and_put_cannot_change_status(
         auth_headers,
         company="  Acme Corp  ",
         role="  Platform Engineer  ",
-        status="offer",  # ignored on create; always forced to 'applied'
     )
     app_id = created["id"]
     assert created["company"] == "Acme Corp"
@@ -82,13 +87,23 @@ async def test_crud_lifecycle_and_put_cannot_change_status(
     assert get_resp.json()["id"] == app_id
 
     explicit_date = (datetime.now(UTC).date() - timedelta(days=3)).isoformat()
+    put_with_status = await client.put(
+        f"/applications/{app_id}",
+        headers=auth_headers,
+        json={
+            "company": "Acme International",
+            "role": "Senior Platform Engineer",
+            "status": "offer",
+        },
+    )
+    assert put_with_status.status_code == 422
+
     put_resp = await client.put(
         f"/applications/{app_id}",
         headers=auth_headers,
         json={
             "company": "Acme International",
             "role": "Senior Platform Engineer",
-            "status": "offer",  # must be ignored by ApplicationUpdate
             "applied_at": explicit_date,
             "salary_range": "$150k-$180k",
             "note": "Updated note",

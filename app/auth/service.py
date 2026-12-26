@@ -1,3 +1,5 @@
+import hashlib
+import logging
 import uuid
 
 from fastapi import Depends, HTTPException, status
@@ -7,11 +9,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
-from app.auth.schemas import UserCreate, UserLogin
+from app.auth.schemas import ChangePasswordRequest, UserCreate, UserLogin
 from app.core.database import get_db
-from app.core.security import decode_access_token, hash_password, verify_password
+from app.core.security import decode_access_token_claims, hash_password, verify_password
 
+logger = logging.getLogger("app.auth")
 bearer_scheme = HTTPBearer(auto_error=False)
+_DUMMY_PASSWORD_HASH: str = hash_password("dummy-timing-guard-password-do-not-use")  # noqa: S106
+
+
+def hash_email_for_audit(email: str) -> str:
+    """Return a truncated SHA-256 hash of a normalized email for logs and rate limits."""
+    normalized = email.strip().lower().encode("utf-8")
+    return hashlib.sha256(normalized).hexdigest()[:16]
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -58,7 +68,13 @@ async def register_user(db: AsyncSession, payload: UserCreate) -> User:
 async def authenticate_user(db: AsyncSession, payload: UserLogin) -> User:
     """Verify credentials and return the authenticated user or raise 401."""
     user = await get_user_by_email(db, str(payload.email))
-    if user is None or not verify_password(payload.password, user.password_hash):
+    target_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
+    password_valid = verify_password(payload.password, target_hash)
+    if user is None or not password_valid:
+        logger.warning(
+            "Failed login attempt email_hash=%s",
+            hash_email_for_audit(str(payload.email)),
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -84,17 +100,39 @@ async def get_current_user(
     ):
         raise unauthorized
 
-    subject = decode_access_token(credentials.credentials)
-    if subject is None:
+    claims = decode_access_token_claims(credentials.credentials)
+    if claims is None:
         raise unauthorized
 
     try:
-        user_id = uuid.UUID(subject)
+        user_id = uuid.UUID(claims["sub"])
     except ValueError as exc:
         raise unauthorized from exc
 
     user = await get_user_by_id(db, user_id)
-    if user is None:
+    if user is None or claims["ver"] != user.token_version:
         raise unauthorized
 
     return user
+
+
+async def revoke_user_tokens(db: AsyncSession, user: User) -> None:
+    """Invalidate all previously issued access tokens for the user."""
+    user.token_version += 1
+    await db.commit()
+
+
+async def change_user_password(
+    db: AsyncSession,
+    user: User,
+    payload: ChangePasswordRequest,
+) -> None:
+    """Verify the current password, update the password hash, and revoke existing tokens."""
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
+    user.password_hash = hash_password(payload.new_password)
+    user.token_version += 1
+    await db.commit()

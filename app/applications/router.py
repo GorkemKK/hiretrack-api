@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import status as http_status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,14 +28,19 @@ stats_router = APIRouter(prefix="/stats", tags=["stats"])
 @router.get("", response_model=ApplicationListResponse)
 async def list_applications_endpoint(
     status: ApplicationStatus | None = None,
-    company: str | None = None,
+    company: str | None = Query(None, max_length=200),
     date_from: date | None = None,
     date_to: date | None = None,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=10_000),
     page_size: int = Query(20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApplicationListResponse:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=422,
+            detail="date_from must not be after date_to",
+        )
     return await service.list_applications(
         db,
         user_id=current_user.id,

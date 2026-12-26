@@ -9,3 +9,9 @@ __pycache__/
 .ruff_cache/
 dist/
 build/
+.mypy_cache/
+.vscode/
+.idea/
+htmlcov/
+coverage.xml
+*.log

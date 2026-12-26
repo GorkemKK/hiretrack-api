@@ -1,3 +1,4 @@
+import os
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -12,14 +13,20 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import StaticPool
 
-import app.applications.models  # noqa: F401
-import app.auth.models  # noqa: F401
-from app.core.config import settings
-from app.core.database import Base, get_db
-from app.main import app
+TEST_SECRET_KEY = "0f9e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a39281706f5e4d3c2b1a"
+os.environ["SECRET_KEY"] = TEST_SECRET_KEY
+os.environ["ENV"] = "test"
+os.environ["RATE_LIMIT_ENABLED"] = "false"
+os.environ["ALLOWED_HOSTS"] = "localhost,127.0.0.1,api,testserver"
+
+import app.applications.models  # noqa: E402, F401
+import app.auth.models  # noqa: E402, F401
+from app.core.config import settings  # noqa: E402
+from app.core.database import Base, get_db  # noqa: E402
+from app.core.rate_limit import rate_limiter  # noqa: E402
+from app.main import app  # noqa: E402
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
-TEST_SECRET_KEY = "test-secret-key-for-jwt-signing-at-least-32-bytes"
 
 
 @event.listens_for(Engine, "connect")
@@ -30,11 +37,16 @@ def _set_sqlite_pragma(dbapi_connection: object, _connection_record: object) -> 
 
 
 @pytest.fixture(autouse=True)
-def _test_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ensure a >=32-byte signing key so tests are deterministic with no PyJWT warnings."""
+def _test_settings(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[None, None]:
+    """Configure deterministic test settings and isolate rate limit buckets per test."""
+    monkeypatch.setattr(settings, "ENV", "test")
     monkeypatch.setattr(settings, "SECRET_KEY", TEST_SECRET_KEY)
     monkeypatch.setattr(settings, "ALGORITHM", "HS256")
     monkeypatch.setattr(settings, "ACCESS_TOKEN_EXPIRE_MINUTES", 60)
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", False)
+    rate_limiter.reset()
+    yield
+    rate_limiter.reset()
 
 
 @pytest.fixture
@@ -73,7 +85,7 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     app.dependency_overrides[get_db] = _override_get_db
     transport = ASGITransport(app=app)
     try:
-        async with AsyncClient(transport=transport, base_url="http://test") as async_client:
+        async with AsyncClient(transport=transport, base_url="http://testserver") as async_client:
             yield async_client
     finally:
         app.dependency_overrides.pop(get_db, None)
@@ -82,7 +94,7 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 async def register_and_login(
     client: AsyncClient,
     email: str,
-    password: str = "StrongPass123!",
+    password: str = "StrongPass123!",  # noqa: S107
 ) -> tuple[dict[str, object], dict[str, str]]:
     """Register a user and return (user_json, bearer_auth_headers)."""
     register_resp = await client.post(

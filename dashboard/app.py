@@ -2,20 +2,25 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import math
 import os
 import textwrap
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
 import pandas as pd
 import streamlit as st
 
+logger = logging.getLogger("job_tracker.dashboard")
+
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 REQUEST_TIMEOUT = 10.0
 COOKIE_NAME = "jt_access_token"
 COOKIE_MAX_AGE = 3600
+MIN_COOKIE_MAX_AGE = 60
+MAX_COOKIE_MAX_AGE = 86400
 COOKIE_IFRAME_TITLE = "jt-cookie-sync"
 
 STATUS_ORDER: list[str] = [
@@ -72,8 +77,12 @@ def extract_error_detail(response: httpx.Response) -> str:
     try:
         payload = response.json()
     except ValueError:
-        text = response.text.strip()
-        return text or f"Request failed with status {response.status_code}."
+        logger.warning(
+            "Non-JSON API error response (status=%s): %s",
+            response.status_code,
+            response.text[:300],
+        )
+        return f"Request failed with status {response.status_code}."
 
     if isinstance(payload, dict) and "detail" in payload:
         detail = payload["detail"]
@@ -117,8 +126,9 @@ def api_request(
                 params=params,
             )
     except httpx.RequestError as exc:
+        logger.warning("API request failed (%s %s): %s", method, path, exc)
         raise ApiError(
-            f"Unable to reach API at {API_BASE_URL}. Please ensure the backend is running. ({exc})",
+            "Unable to reach the backend API. Please try again later.",
             status_code=None,
         ) from exc
 
@@ -134,13 +144,29 @@ def api_request(
     return response.json()
 
 
+def is_safe_http_url(url: str) -> bool:
+    """Return True if url starts with an http:// or https:// scheme (case-insensitive)."""
+    return url.lower().startswith(("http://", "https://"))
+
+
+def _clamp_cookie_max_age(value: Any) -> int:
+    """Clamp cookie max-age to a safe [60, 86400] second window."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = COOKIE_MAX_AGE
+    return max(MIN_COOKIE_MAX_AGE, min(MAX_COOKIE_MAX_AGE, parsed))
+
+
 def format_timestamp(value: str | None) -> str:
-    """Format an ISO timestamp for compact display."""
+    """Format an ISO timestamp for compact UTC display."""
     if not value:
         return "—"
     try:
         dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return dt.strftime("%Y-%m-%d %H:%M")
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(UTC)
+        return dt.strftime("%Y-%m-%d %H:%M UTC")
     except ValueError:
         return value
 
@@ -153,8 +179,15 @@ def format_status(status: str) -> str:
 def render_status_badge(status: str) -> str:
     """Return an HTML TextHyper status highlight pill."""
     bg = STATUS_BADGE_COLORS.get(status, "#EAEAEA")
-    label = html.escape(format_status(status))
+    label = html.escape(format_status(status), quote=True)
     return f'<span class="th-badge" style="background-color: {bg};">{label}</span>'
+
+
+def render_inline_alert(level: str, message: str) -> None:
+    """Render an escaped inline alert banner without Markdown interpolation."""
+    variant = level if level in {"success", "warning", "error", "info"} else "info"
+    safe_message = html.escape(str(message), quote=True)
+    st.html(f'<div class="th-alert-inline th-alert-{variant}">{safe_message}</div>')
 
 
 def render_hero_banner(
@@ -420,6 +453,56 @@ def inject_texthyper_theme() -> None:
                 font-size: 0.84rem;
                 font-weight: 600;
                 color: var(--th-ink);
+            }
+            .th-meta-grid {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+                gap: 0.65rem 1.25rem;
+                margin-bottom: 0.75rem;
+                font-family: var(--th-sans);
+                font-size: 0.9rem;
+                color: var(--th-ink);
+            }
+            .th-meta-item {
+                line-height: 1.5;
+                word-break: break-word;
+            }
+            .th-note-box {
+                background-color: var(--th-paper);
+                border: 1.5px solid var(--th-ink);
+                border-radius: 8px;
+                padding: 0.65rem 0.85rem;
+                margin: 0.35rem 0 0.75rem 0;
+                font-family: var(--th-sans);
+                font-size: 0.9rem;
+                color: var(--th-ink);
+                line-height: 1.45;
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            .th-alert-inline {
+                border: 1.5px solid var(--th-ink);
+                border-radius: 8px;
+                box-shadow: 2px 2px 0 var(--th-ink);
+                padding: 0.7rem 0.95rem;
+                margin-bottom: 0.85rem;
+                font-family: var(--th-sans);
+                font-size: 0.92rem;
+                color: var(--th-ink);
+                line-height: 1.4;
+                word-break: break-word;
+            }
+            .th-alert-success {
+                background-color: #DDFCE0;
+            }
+            .th-alert-warning {
+                background-color: #FFF3BF;
+            }
+            .th-alert-error {
+                background-color: #FFE0E0;
+            }
+            .th-alert-info {
+                background-color: #E3F2FF;
             }
             /* KPI metric cards */
             [data-testid="stMetric"] {
@@ -712,6 +795,7 @@ def init_session_state() -> None:
         "selected_app_id": None,
         "create_form_version": 0,
         "pending_cookie_op": None,
+        "cookie_max_age": COOKIE_MAX_AGE,
         "logged_out": False,
     }
     for key, value in defaults.items():
@@ -719,14 +803,19 @@ def init_session_state() -> None:
             st.session_state[key] = value
 
 
-def _build_cookie_script(action: str, token: str | None) -> str:
+def _build_cookie_script(
+    action: str,
+    token: str | None,
+    max_age: int = COOKIE_MAX_AGE,
+) -> str:
     """Build a minimal same-origin iframe script that sets or clears the auth cookie."""
     name_js = json.dumps(COOKIE_NAME)
+    safe_max_age = _clamp_cookie_max_age(max_age)
     if action == "set" and token:
         token_js = json.dumps(token).replace("</", "<\\/")
         assignment = (
             f"{name_js} + '=' + encodeURIComponent({token_js})"
-            f" + '; Path=/; Max-Age={COOKIE_MAX_AGE}; SameSite=Lax'"
+            f" + '; Path=/; Max-Age={safe_max_age}; SameSite=Lax'"
         )
     else:
         assignment = f"{name_js} + '=; Path=/; Max-Age=0; SameSite=Lax'"
@@ -734,7 +823,8 @@ def _build_cookie_script(action: str, token: str | None) -> str:
         "<script>"
         "(function(){"
         "try{"
-        f"window.parent.document.cookie = {assignment};"
+        "var secure = window.location.protocol === 'https:' ? '; Secure' : '';"
+        f"window.parent.document.cookie = {assignment} + secure;"
         "}catch(_err){}"
         "})();"
         "</script>"
@@ -751,7 +841,11 @@ def flush_pending_cookie_op() -> None:
         # Use st.iframe (same-origin srcdoc with allow-same-origin allow-scripts)
         # instead of deprecated st.components.v1.html.
         st.iframe(
-            _build_cookie_script(action, token),
+            _build_cookie_script(
+                action,
+                token,
+                max_age=st.session_state.get("cookie_max_age", COOKIE_MAX_AGE),
+            ),
             width=1,
             height=1,
             tab_index=-1,
@@ -764,8 +858,6 @@ def restore_session_from_cookie() -> None:
     """Restore an authenticated session from the browser cookie on fresh loads."""
     if st.session_state.get("token") is not None:
         return
-    if st.session_state.get("logged_out"):
-        return
     if st.session_state.get("pending_cookie_op") is not None:
         return
 
@@ -775,6 +867,11 @@ def restore_session_from_cookie() -> None:
         cookie_token = None
 
     if not cookie_token:
+        return
+
+    if st.session_state.get("logged_out"):
+        st.session_state["pending_cookie_op"] = ("clear", None)
+        flush_pending_cookie_op()
         return
 
     try:
@@ -801,14 +898,7 @@ def show_flash() -> None:
         return
     st.session_state["flash_message"] = None
     level, message = flash
-    if level == "success":
-        st.success(message)
-    elif level == "warning":
-        st.warning(message)
-    elif level == "error":
-        st.error(message)
-    else:
-        st.info(message)
+    render_inline_alert(level, message)
 
 
 def clear_auth(message: tuple[str, str] | None = None) -> None:
@@ -819,6 +909,7 @@ def clear_auth(message: tuple[str, str] | None = None) -> None:
     st.session_state["last_filters"] = None
     st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = None
+    st.session_state["cookie_max_age"] = COOKIE_MAX_AGE
     st.session_state["logged_out"] = True
     st.session_state["pending_cookie_op"] = ("clear", None)
     if message:
@@ -850,12 +941,15 @@ def complete_login(email: str, password: str) -> None:
         json={"email": email.strip(), "password": password},
     )
     access_token = token_data["access_token"]
+    cookie_max_age = _clamp_cookie_max_age(token_data.get("expires_in") or COOKIE_MAX_AGE)
     user_email = email.strip().lower()
     try:
         me = api_request("GET", "/auth/me", token=access_token)
         user_email = me.get("email", user_email)
-    except ApiError:
-        pass
+    except ApiError as exc:
+        if exc.status_code in (401, 403):
+            raise
+        logger.warning("Failed to fetch /auth/me after login (status=%s)", exc.status_code)
 
     st.session_state["token"] = access_token
     st.session_state["user_email"] = user_email
@@ -863,6 +957,7 @@ def complete_login(email: str, password: str) -> None:
     st.session_state["last_filters"] = None
     st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = None
+    st.session_state["cookie_max_age"] = cookie_max_age
     st.session_state["logged_out"] = False
     st.session_state["pending_cookie_op"] = ("set", access_token)
 
@@ -871,7 +966,7 @@ def render_auth_sidebar() -> None:
     """Render authentication controls in the sidebar."""
     with st.sidebar:
         st.title("Job Tracker")
-        st.caption(f"API: `{API_BASE_URL}`")
+        st.caption("Pipeline Workspace")
         st.divider()
 
         token: str | None = st.session_state.get("token")
@@ -886,6 +981,10 @@ def render_auth_sidebar() -> None:
                 "</div>"
             )
             if st.button("Logout", use_container_width=True, type="secondary"):
+                try:
+                    api_request("POST", "/auth/logout", token=token)
+                except ApiError as exc:
+                    logger.warning("Best-effort logout call failed (status=%s)", exc.status_code)
                 clear_auth(("info", "You have been logged out."))
                 st.rerun()
             return
@@ -966,12 +1065,9 @@ def render_welcome_view() -> None:
     )
 
     if api_ok:
-        st.success(f"Backend API is reachable at `{API_BASE_URL}`.")
+        st.success("API Online")
     else:
-        st.warning(
-            f"Backend API is currently unreachable at `{API_BASE_URL}`. "
-            "Start the API server before signing in."
-        )
+        st.warning("API Offline — unable to reach the backend API. Please try again later.")
 
     st.info("Use the **Login** or **Register** tab in the left sidebar to get started.")
 
@@ -1013,7 +1109,7 @@ def render_summary_and_charts(token: str) -> None:
     with chart_right:
         st.subheader("Last 7 Days")
         last_7 = stats.get("last_7_days", []) or []
-        if last_7:
+        if last_7 and any(int(entry.get("count", 0)) > 0 for entry in last_7):
             daily_df = pd.DataFrame(
                 {
                     "Date": [entry["date"] for entry in last_7],
@@ -1022,10 +1118,16 @@ def render_summary_and_charts(token: str) -> None:
             ).set_index("Date")
             st.bar_chart(daily_df, height=260, color="#111111")
         else:
-            st.info("No recent activity to display.")
+            st.info("No applications recorded in the last 7 days.")
 
 
-def render_application_inspector(token: str, item: dict[str, Any]) -> None:
+def render_application_inspector(
+    token: str,
+    item: dict[str, Any],
+    *,
+    is_last_on_page: bool = False,
+    page: int = 1,
+) -> None:
     """Render details, timeline events, status update, and delete controls for one application."""
     app_id = str(item["id"])
     current_status = str(item["status"])
@@ -1034,23 +1136,39 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
         f"Details & actions: {item['company']} — {item['role']} ({format_status(current_status)})",
         expanded=True,
     ):
-        info_col1, info_col2, info_col3 = st.columns(3)
-        info_col1.markdown(
-            f"**Status:** {render_status_badge(current_status)}",
-            unsafe_allow_html=True,
-        )
-        info_col1.markdown(f"**Applied:** {item.get('applied_at') or '—'}")
-        info_col2.markdown(f"**Salary range:** {item.get('salary_range') or '—'}")
-        url = item.get("url")
-        if url:
-            info_col2.markdown(f"**URL:** [Open posting]({url})")
+        applied_safe = html.escape(str(item.get("applied_at") or "—"), quote=True)
+        salary_safe = html.escape(str(item.get("salary_range") or "—"), quote=True)
+        created_safe = html.escape(format_timestamp(item.get("created_at")), quote=True)
+        updated_safe = html.escape(format_timestamp(item.get("updated_at")), quote=True)
+        raw_url = str(item.get("url") or "").strip()
+        if raw_url and is_safe_http_url(raw_url):
+            safe_url = html.escape(raw_url, quote=True)
+            url_html = (
+                f'<a class="th-link" href="{safe_url}" '
+                'target="_blank" rel="noopener noreferrer">Open posting ↗</a>'
+            )
         else:
-            info_col2.markdown("**URL:** —")
-        info_col3.markdown(f"**Created:** {format_timestamp(item.get('created_at'))}")
-        info_col3.markdown(f"**Updated:** {format_timestamp(item.get('updated_at'))}")
+            url_html = "—"
 
-        if item.get("note"):
-            st.markdown(f"**Note:** {item['note']}")
+        note_value = item.get("note")
+        note_html = (
+            f'<div class="th-note-box"><strong>Note:</strong> '
+            f"{html.escape(str(note_value), quote=True)}</div>"
+            if note_value
+            else ""
+        )
+        st.html(
+            '<div class="th-meta-grid">'
+            f'<div class="th-meta-item"><strong>Status:</strong> '
+            f"{render_status_badge(current_status)}</div>"
+            f'<div class="th-meta-item"><strong>Salary range:</strong> {salary_safe}</div>'
+            f'<div class="th-meta-item"><strong>Created:</strong> {created_safe}</div>'
+            f'<div class="th-meta-item"><strong>Applied:</strong> {applied_safe}</div>'
+            f'<div class="th-meta-item"><strong>URL:</strong> {url_html}</div>'
+            f'<div class="th-meta-item"><strong>Updated:</strong> {updated_safe}</div>'
+            "</div>"
+            f"{note_html}"
+        )
 
         st.divider()
         left_col, right_col = st.columns([3, 2])
@@ -1101,6 +1219,7 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
                     )
                     status_note = st.text_area(
                         "Event note (optional)",
+                        max_chars=5000,
                         placeholder="Add interview feedback or transition context...",
                         height=80,
                     )
@@ -1131,7 +1250,13 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
 
             st.markdown("#### Danger Zone")
             if st.session_state.get("confirm_delete_id") == app_id:
-                st.warning(f"Permanently delete **{item['company']} — {item['role']}**?")
+                safe_company = html.escape(str(item["company"]), quote=True)
+                safe_role = html.escape(str(item["role"]), quote=True)
+                st.html(
+                    '<div class="th-alert-inline th-alert-warning">'
+                    f"Permanently delete <strong>{safe_company} — {safe_role}</strong>?"
+                    "</div>"
+                )
                 c1, c2 = st.columns(2)
                 if c1.button("Confirm delete", key=f"confirm_del_{app_id}", type="primary"):
                     try:
@@ -1141,6 +1266,8 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
                     else:
                         st.session_state["confirm_delete_id"] = None
                         st.session_state["selected_app_id"] = None
+                        if is_last_on_page and page > 1:
+                            st.session_state["page"] = page - 1
                         set_flash(
                             "success",
                             f"Deleted application for {item['company']} — {item['role']}.",
@@ -1169,7 +1296,7 @@ def render_applications_table(items: list[dict[str, Any]]) -> None:
         applied = html.escape(str(item.get("applied_at") or "—"), quote=True)
         salary = html.escape(str(item.get("salary_range") or "—"), quote=True)
         raw_url = str(item.get("url") or "").strip()
-        if raw_url.startswith(("http://", "https://")):
+        if raw_url and is_safe_http_url(raw_url):
             safe_url = html.escape(raw_url, quote=True)
             url_cell = (
                 f'<a class="th-link" href="{safe_url}" '
@@ -1222,7 +1349,20 @@ def render_applications_tab(token: str) -> None:
     with filter_col3:
         page_size = st.selectbox("Per page", options=[10, 20, 50], index=0)
 
-    current_filters = (company_query, status_filter, page_size)
+    date_col1, date_col2 = st.columns(2)
+    with date_col1:
+        date_from = st.date_input("From", value=None, key="filter_date_from")
+    with date_col2:
+        date_to = st.date_input("To", value=None, key="filter_date_to")
+
+    if date_from and date_to and date_from > date_to:
+        st.error("The 'From' date must be on or before the 'To' date.")
+        return
+
+    date_from_iso = date_from.isoformat() if date_from else None
+    date_to_iso = date_to.isoformat() if date_to else None
+
+    current_filters = (company_query, status_filter, page_size, date_from_iso, date_to_iso)
     if st.session_state.get("last_filters") != current_filters:
         st.session_state["page"] = 1
         st.session_state["last_filters"] = current_filters
@@ -1236,6 +1376,10 @@ def render_applications_tab(token: str) -> None:
         params["company"] = company_query
     if status_filter != "all":
         params["status"] = status_filter
+    if date_from_iso:
+        params["date_from"] = date_from_iso
+    if date_to_iso:
+        params["date_to"] = date_to_iso
 
     try:
         data = api_request("GET", "/applications", token=token, params=params)
@@ -1289,8 +1433,15 @@ def render_applications_tab(token: str) -> None:
             f"[{format_status(str(items_by_id[app_id]['status']))}]"
         ),
     )
+    if selected_id != previous_selected:
+        st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = selected_id
-    render_application_inspector(token, items_by_id[selected_id])
+    render_application_inspector(
+        token,
+        items_by_id[selected_id],
+        is_last_on_page=len(items) == 1,
+        page=page,
+    )
 
 
 def render_new_application_tab(token: str) -> None:
@@ -1317,6 +1468,7 @@ def render_new_application_tab(token: str) -> None:
             )
         note = st.text_area(
             "Note",
+            max_chars=5000,
             placeholder="Referral details, tech stack, recruiter name, etc.",
             height=100,
         )
@@ -1330,7 +1482,7 @@ def render_new_application_tab(token: str) -> None:
         return
 
     clean_url = url.strip()
-    if clean_url and not clean_url.startswith(("http://", "https://")):
+    if clean_url and not is_safe_http_url(clean_url):
         st.error("Job posting URL must start with http:// or https://.")
         return
 

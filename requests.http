@@ -84,14 +84,14 @@ Content-Type: application/json
   "note": "Scheduled 45-minute hiring manager interview"
 }
 
-### Add a timeline event to the application
+### Add a timeline event to the application (type must match current status)
 POST {{baseUrl}}/applications/{{applicationId}}/events
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
-  "type": "technical",
-  "note": "System design round scheduled for next week"
+  "type": "interview",
+  "note": "Hiring manager screen completed; waiting for feedback"
 }
 
 ### List timeline events for the application
@@ -104,4 +104,19 @@ Authorization: Bearer {{token}}
 
 ### Delete application
 DELETE {{baseUrl}}/applications/{{applicationId}}
+Authorization: Bearer {{token}}
+
+### Change password (revokes all existing JWTs; re-login with new password afterwards)
+POST {{baseUrl}}/auth/change-password
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "current_password": "{{password}}",
+  "new_password": "NewStrongPass456!"
+}
+
+### Logout (revokes all active JWTs for the current user)
+# Note: requires a fresh @token if you already ran change-password above.
+POST {{baseUrl}}/auth/logout
 Authorization: Bearer {{token}}
