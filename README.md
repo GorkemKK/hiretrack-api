@@ -12,8 +12,8 @@
   <img alt="Coverage 97%" src="https://img.shields.io/badge/Coverage-97%25-2EA44F">
   <img alt="Ruff + Bandit" src="https://img.shields.io/badge/Linter-Ruff%20%2B%20Bandit-111111?logo=ruff&logoColor=FFDE4A">
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-brightgreen"></a>
-  <a href="https://github.com/GorkemKK/hiretrack-api/pulls"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-E6B800"></a>
-  <a href="https://github.com/GorkemKK/hiretrack-api/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/GorkemKK/hiretrack-api?style=social"></a>
+  <a href="https://github.com/GorkemKK/hiretrack-api/pulls"></a>
+  <a href="https://github.com/GorkemKK/hiretrack-api/stargazers"></a>
 </p>
 
 A full-stack job application tracking backend built with **FastAPI**, **PostgreSQL**, and async **SQLAlchemy 2**, paired with a lightweight **Streamlit** dashboard. Supports hardened JWT authentication with server-side revocation, strict per-user ownership isolation, validated status transitions with atomic concurrency protection, filtered pagination, and summary analytics.
