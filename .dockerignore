@@ -15,5 +15,6 @@ tests
 dist
 build
 dashboard
+docs
 requests.http
 *.log

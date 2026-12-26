@@ -204,10 +204,14 @@ The GitHub Actions workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 
 ## Demo
 
-<!-- Replace the placeholder below with your own screenshot or GIF (e.g., docs/demo.gif) -->
+### Streamlit Dashboard (TextHyper Theme)
 
-> _Add a screenshot or GIF of the Streamlit dashboard and Swagger UI here._
->
-> ```markdown
-> ![Job Tracker Dashboard Demo](docs/demo.gif)
-> ```
+![Job Tracker Dashboard](docs/dashboard.png)
+
+### FastAPI Swagger UI
+
+![FastAPI Swagger UI](docs/swagger-ui.png)
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
