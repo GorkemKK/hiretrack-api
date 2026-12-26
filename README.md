@@ -4,12 +4,14 @@ A full-stack job application tracking backend built with **FastAPI**, **PostgreS
 
 ## Tech Stack
 
-- **API**: FastAPI, Pydantic v2, `pydantic-settings`, Uvicorn
-- **Database & Migrations**: PostgreSQL 16 (`asyncpg`), SQLAlchemy 2 (async), Alembic
-- **Authentication & Security**: `pwdlib[argon2]` password hashing, PyJWT (`HS256`/`HS384`/`HS512` bearer tokens with `token_version` revocation), rate limiting, security headers middleware
-- **Dashboard**: Streamlit, HTTPX, pandas
-- **Testing & Quality**: Pytest, `pytest-asyncio`, `pytest-cov`, HTTPX, `aiosqlite`, Ruff (including Bandit `S` rules), `pip-audit`
-- **Infrastructure & CI**: Hardened Docker & Docker Compose, GitHub Actions (SHA-pinned)
+| Layer | Technologies |
+| :--- | :--- |
+| **API** | FastAPI, Pydantic v2, `pydantic-settings`, Uvicorn |
+| **Database & Migrations** | PostgreSQL 16 (`asyncpg`), SQLAlchemy 2 (async), Alembic |
+| **Authentication & Security** | `pwdlib[argon2]` password hashing, PyJWT (`HS256`/`HS384`/`HS512` bearer tokens with `token_version` revocation), rate limiting, security headers middleware |
+| **Dashboard** | Streamlit, HTTPX, pandas |
+| **Testing & Quality** | Pytest, `pytest-asyncio`, `pytest-cov`, HTTPX, `aiosqlite`, Ruff (including Bandit `S` rules), `pip-audit` |
+| **Infrastructure & CI** | Hardened Docker & Docker Compose, GitHub Actions (SHA-pinned) |
 
 ## Architecture
 
@@ -35,7 +37,7 @@ When running via Docker Compose:
 3. `api` starts only after `migrate` succeeds (`condition: service_completed_successfully`), bridges the `frontend` and `backend` networks, serves pure Uvicorn on `127.0.0.1:8000`, and passes its `/health` check.
 4. `dashboard` starts after `api` is healthy, attaches only to the `frontend` network (isolated from `db:5432`), and binds to `127.0.0.1:8501`.
 
-> **Environment mode:** Docker Compose defaults `ENV` to `dev` for convenient local startup (keeping Swagger UI at `/docs` enabled). Set `ENV=prod` in `.env` or your deployment environment for production so OpenAPI docs are disabled and `Strict-Transport-Security` is enabled.
+**Environment mode:** Docker Compose defaults `ENV` to `dev` for convenient local startup (keeping Swagger UI at `/docs` enabled). Set `ENV=prod` in `.env` or your deployment environment for production so OpenAPI docs are disabled and `Strict-Transport-Security` is enabled.
 
 ## Quick Start (Docker Compose)
 
@@ -75,9 +77,11 @@ When running via Docker Compose:
 
 4. Open the services (bound to loopback only):
 
-   - **API Swagger UI**: <http://127.0.0.1:8000/docs> (disabled when `ENV=prod`)
-   - **API Health Check**: <http://127.0.0.1:8000/health>
-   - **Streamlit Dashboard**: <http://127.0.0.1:8501>
+| Service | URL |
+| :--- | :--- |
+| **API Swagger UI** | <http://127.0.0.1:8000/docs> (disabled when `ENV=prod`) |
+| **API Health Check** | <http://127.0.0.1:8000/health> |
+| **Streamlit Dashboard** | <http://127.0.0.1:8501> |
 
 Stop everything with `docker compose down` (add `-v` to also remove the `postgres_data` volume).
 
@@ -129,7 +133,7 @@ pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 | Method | Path | Auth | Status | Description |
 | :--- | :--- | :---: | :---: | :--- |
 | `GET` | `/health` | No | `200` | Service health check (`{"status": "ok"}`) |
-| `POST` | `/auth/register` | No | `201` | Register a user (`email`, `password` 8–128 chars; rate-limited 3/60s per IP) |
+| `POST` | `/auth/register` | No | `201` | Register a user (`email`, `password` 8-128 chars; rate-limited 3/60s per IP) |
 | `POST` | `/auth/login` | No | `200` | Authenticate and return `{access_token, token_type, expires_in}` (rate-limited 5/60s IP+email, 20/60s IP) |
 | `GET` | `/auth/me` | Yes | `200` | Return the currently authenticated user |
 | `POST` | `/auth/logout` | Yes | `204` | Revoke all active access tokens for the authenticated user (`token_version++`) |
@@ -146,8 +150,9 @@ pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 
 ### Access Control & Ownership Isolation
 
-- **Unauthenticated or revoked requests** (missing, non-Bearer, invalid, expired, or pre-logout/pre-password-change tokens) to any protected endpoint return **`401 Unauthorized`**.
-- **Ownership isolation** is strictly enforced on every query: attempting to read, update, delete, transition, or manage events on another user's application (or a nonexistent ID) returns **`404 Not Found`**.
+**Unauthenticated or revoked requests** (missing, non-Bearer, invalid, expired, or pre-logout/pre-password-change tokens) to any protected endpoint return **`401 Unauthorized`**.
+
+**Ownership isolation** is strictly enforced on every query: attempting to read, update, delete, transition, or manage events on another user's application (or a nonexistent ID) returns **`404 Not Found`**.
 
 ### Allowed Status Transitions
 
@@ -164,35 +169,35 @@ All new applications start with status `applied`. Status changes must go through
 
 ## Manual API Testing (`requests.http`)
 
-A ready-to-use [`requests.http`](requests.http) file is included in the repository root for **VS Code REST Client** and **Thunder Client**. It covers the full flow end-to-end—including an unauthenticated `401` check, registration, login with automatic `@token` capture, CRUD operations, filtering/pagination, status transitions, timeline events, summary stats, password change, and logout.
+A ready-to-use [`requests.http`](requests.http) file is included in the repository root for **VS Code REST Client** and **Thunder Client**. It covers the full flow end-to-end, including an unauthenticated `401` check, registration, login with automatic `@token` capture, CRUD operations, filtering/pagination, status transitions, timeline events, summary stats, password change, and logout.
 
 ## Project Structure
 
-```text
-job-tracker-api/
-├── alembic/                 # Async Alembic setup & migrations
-├── app/
-│   ├── core/                # Settings, logging, async DB session, Argon2/JWT security, rate limiter
-│   ├── auth/                # User model, schemas, auth service, /auth routes
-│   ├── applications/        # Application/Event models, schemas, service, /applications & /stats routes
-│   └── main.py              # FastAPI app factory, security middlewares, exception handlers
-├── dashboard/               # Streamlit frontend + its own Dockerfile & requirements
-├── tests/                   # Async Pytest suite (auth, CRUD, isolation, stats, security)
-├── .github/workflows/ci.yml # Lint/test/audit, Postgres migrations, and Docker builds
-├── docker-compose.yml       # Hardened PostgreSQL 16 + migrate + FastAPI + Streamlit stack
-├── Dockerfile               # Non-root runtime API image with HEALTHCHECK
-└── requests.http            # Interactive HTTP client collection
-```
+| Path | Purpose |
+| :--- | :--- |
+| `alembic/` | Async Alembic setup & migrations |
+| `app/core/` | Settings, logging, async DB session, Argon2/JWT security, rate limiter |
+| `app/auth/` | User model, schemas, auth service, `/auth` routes |
+| `app/applications/` | Application/Event models, schemas, service, `/applications` & `/stats` routes |
+| `app/main.py` | FastAPI app factory, security middlewares, exception handlers |
+| `dashboard/` | Streamlit frontend + its own Dockerfile & requirements |
+| `tests/` | Async Pytest suite (auth, CRUD, isolation, stats, security) |
+| `.github/workflows/ci.yml` | Lint/test/audit, Postgres migrations, and Docker builds |
+| `docker-compose.yml` | Hardened PostgreSQL 16 + migrate + FastAPI + Streamlit stack |
+| `Dockerfile` | Non-root runtime API image with `HEALTHCHECK` |
+| `requests.http` | Interactive HTTP client collection |
 
 ## Security Hardening
 
-- **Secrets & configuration**: `SECRET_KEY` (>= 32 UTF-8 bytes) is mandatory with placeholder substrings rejected at startup, and `DATABASE_URL` is required outside Docker Compose (Compose constructs it from `POSTGRES_*` and defaults `ENV` to `dev`; set `ENV=prod` in production). `docker-compose.yml` requires both `SECRET_KEY` and `POSTGRES_PASSWORD` (URL-safe characters recommended). `.env` is excluded by both `.gitignore` and `.dockerignore`.
-- **JWT claims & revocation**: Access tokens enforce `sub`, `iat`, `exp`, `typ="access"`, `iss="job-tracker-api"`, `aud="job-tracker-api"`, and integer `ver` matched against `users.token_version` so `POST /auth/logout` and `POST /auth/change-password` immediately invalidate all prior tokens.
-- **Timing-safe login & rate limiting**: Login performs password verification even when the email does not exist to mitigate user enumeration. Per-IP and per-account rate limits protect `/auth/register`, `/auth/login`, and `/auth/change-password`.
-- **Strict validation & sanitized errors**: Request schemas reject unknown fields (`extra="forbid"`), NUL bytes, oversized notes/queries, invalid date bounds, and out-of-range pagination. Validation (`422`) responses strip `input`, `ctx`, and `url` fields so sensitive inputs are never echoed back.
-- **HTTP hardening**: `TrustedHostMiddleware`, `MaxBodySizeMiddleware` (returning `413` on oversized sized or chunked payloads), and `SecurityHeadersMiddleware` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control`, `Permissions-Policy`, plus `Strict-Transport-Security` in `ENV=prod`). OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are disabled when `ENV=prod`.
-- **Container hardening**: Digest-pinned base images (`python:3.13-slim`, `postgres:16-alpine`), non-root `app` user (`1001:1001`) with `root:app`-owned `/app` and `HOME=/tmp`, pure runtime API image with dedicated one-shot `migrate` job, `read_only: true` across services (including `db`, with `/tmp` and `/var/run/postgresql` `tmpfs`), `cap_drop: ["ALL"]` (minimal `cap_add` on `db` only), `security_opt: ["no-new-privileges:true"]`, CPU/memory/`pids_limit` bounds, `json-file` log rotation, segmented `frontend`/`backend` (`internal: true`) networks isolating `dashboard` from `db`, and loopback-only host bindings (`127.0.0.1:8000`, `127.0.0.1:8501`).
-- **Production deployment note**: Terminate TLS at a reverse proxy (e.g., Nginx, Caddy, or Traefik) in front of the API and dashboard, and consider storing session tokens in `HttpOnly`, `Secure`, `SameSite=Lax`/`Strict` cookies at the proxy/frontend boundary for browser-facing deployments.
+| Area | Details |
+| :--- | :--- |
+| **Secrets & configuration** | `SECRET_KEY` (>= 32 UTF-8 bytes) is mandatory with placeholder substrings rejected at startup, and `DATABASE_URL` is required outside Docker Compose (Compose constructs it from `POSTGRES_*` and defaults `ENV` to `dev`; set `ENV=prod` in production). `docker-compose.yml` requires both `SECRET_KEY` and `POSTGRES_PASSWORD` (URL-safe characters recommended). `.env` is excluded by both `.gitignore` and `.dockerignore`. |
+| **JWT claims & revocation** | Access tokens enforce `sub`, `iat`, `exp`, `typ="access"`, `iss="job-tracker-api"`, `aud="job-tracker-api"`, and integer `ver` matched against `users.token_version` so `POST /auth/logout` and `POST /auth/change-password` immediately invalidate all prior tokens. |
+| **Timing-safe login & rate limiting** | Login performs password verification even when the email does not exist to mitigate user enumeration. Per-IP and per-account rate limits protect `/auth/register`, `/auth/login`, and `/auth/change-password`. |
+| **Strict validation & sanitized errors** | Request schemas reject unknown fields (`extra="forbid"`), NUL bytes, oversized notes/queries, invalid date bounds, and out-of-range pagination. Validation (`422`) responses strip `input`, `ctx`, and `url` fields so sensitive inputs are never echoed back. |
+| **HTTP hardening** | `TrustedHostMiddleware`, `MaxBodySizeMiddleware` (returning `413` on oversized sized or chunked payloads), and `SecurityHeadersMiddleware` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control`, `Permissions-Policy`, plus `Strict-Transport-Security` in `ENV=prod`). OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are disabled when `ENV=prod`. |
+| **Container hardening** | Digest-pinned base images (`python:3.13-slim`, `postgres:16-alpine`), non-root `app` user (`1001:1001`) with `root:app`-owned `/app` and `HOME=/tmp`, pure runtime API image with dedicated one-shot `migrate` job, `read_only: true` across services (including `db`, with `/tmp` and `/var/run/postgresql` `tmpfs`), `cap_drop: ["ALL"]` (minimal `cap_add` on `db` only), `security_opt: ["no-new-privileges:true"]`, CPU/memory/`pids_limit` bounds, `json-file` log rotation, segmented `frontend`/`backend` (`internal: true`) networks isolating `dashboard` from `db`, and loopback-only host bindings (`127.0.0.1:8000`, `127.0.0.1:8501`). |
+| **Production deployment note** | Terminate TLS at a reverse proxy (e.g., Nginx, Caddy, or Traefik) in front of the API and dashboard, and consider storing session tokens in `HttpOnly`, `Secure`, `SameSite=Lax`/`Strict` cookies at the proxy/frontend boundary for browser-facing deployments. |
 
 ## CI Pipeline
 
