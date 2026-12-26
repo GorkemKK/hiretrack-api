@@ -13,6 +13,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py ./
+COPY .streamlit/config.toml /app/.streamlit/config.toml
 RUN mkdir -p /app/.streamlit && chown -R app:app /app
 
 USER app

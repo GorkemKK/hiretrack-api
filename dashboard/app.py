@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import html
 import math
 import os
+import textwrap
 from datetime import date, datetime
 from typing import Any
 
@@ -28,6 +30,15 @@ STATUS_LABELS: dict[str, str] = {
     "offer": "Offer",
     "rejected": "Rejected",
     "ghosted": "Ghosted",
+}
+
+STATUS_BADGE_COLORS: dict[str, str] = {
+    "applied": "#FFDE4A",
+    "interview": "#CBE7FF",
+    "technical": "#E2D4FF",
+    "offer": "#C7F9CC",
+    "rejected": "#FFD6D6",
+    "ghosted": "#EAEAEA",
 }
 
 ALLOWED_TRANSITIONS: dict[str, list[str]] = {
@@ -135,6 +146,518 @@ def format_status(status: str) -> str:
     return STATUS_LABELS.get(status, status.capitalize())
 
 
+def render_status_badge(status: str) -> str:
+    """Return an HTML TextHyper status highlight pill."""
+    bg = STATUS_BADGE_COLORS.get(status, "#EAEAEA")
+    label = html.escape(format_status(status))
+    return f'<span class="th-badge" style="background-color: {bg};">{label}</span>'
+
+
+def render_hero_banner(
+    kicker: str,
+    title: str,
+    subtitle: str,
+    right_tag: str | None = None,
+) -> None:
+    """Render the signature TextHyper editorial hero banner."""
+    tag_html = f'<div class="th-hero-tag">{html.escape(right_tag)}</div>' if right_tag else ""
+    banner_html = (
+        '<div class="th-hero">'
+        "<div>"
+        f'<div class="th-kicker">{html.escape(kicker)}</div>'
+        f'<div class="th-hero-title">{html.escape(title)}</div>'
+        f'<p class="th-hero-sub">{html.escape(subtitle)}</p>'
+        "</div>"
+        f"{tag_html}"
+        "</div>"
+    )
+    st.markdown(banner_html, unsafe_allow_html=True)
+
+
+def inject_texthyper_theme() -> None:
+    """Inject TextHyper editorial design tokens, fonts, and component styling."""
+    st.markdown(
+        textwrap.dedent(
+            """
+            <link rel="preconnect" href="https://fonts.googleapis.com" />
+            <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+            <link
+                href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600;700&display=swap"
+                rel="stylesheet"
+            />
+            <style>
+            :root {
+                --th-yellow: #FFDE4A;
+                --th-ink: #111111;
+                --th-muted: #4A4A4A;
+                --th-paper: #FFFDF4;
+                --th-white: #FFFFFF;
+                --th-serif: 'Instrument Serif', Georgia, serif;
+                --th-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            }
+
+            /* App canvas & typography (keep Material icon spans untouched) */
+            html, body, .stApp,
+            [data-testid="stAppViewContainer"] {
+                background-color: var(--th-paper);
+                color: var(--th-ink);
+                font-family: var(--th-sans);
+            }
+
+            p, label, input, textarea, li, td, th,
+            [data-testid="stMarkdownContainer"] p,
+            [data-testid="stCaptionContainer"] {
+                font-family: var(--th-sans);
+                color: var(--th-ink);
+            }
+
+            [data-testid="stCaptionContainer"] p,
+            .stCaption {
+                color: var(--th-muted);
+            }
+
+            [data-testid="stIconMaterial"],
+            .material-symbols-rounded,
+            .material-icons {
+                font-family: 'Material Symbols Rounded', 'Material Icons' !important;
+            }
+
+            /* Clean top header matching editorial paper */
+            [data-testid="stHeader"] {
+                background-color: var(--th-paper);
+                border-bottom: 1.5px solid rgba(17, 17, 17, 0.12);
+            }
+
+            [data-testid="stToolbar"] button,
+            [data-testid="collapsedControl"] button {
+                color: var(--th-ink);
+            }
+
+            .block-container {
+                padding-top: 2.25rem;
+                padding-bottom: 3rem;
+                max-width: 1280px;
+            }
+
+            /* Editorial serif headings */
+            h1, h2, h3, .th-hero-title {
+                font-family: var(--th-serif) !important;
+                font-weight: 400 !important;
+                letter-spacing: -0.02em;
+                color: var(--th-ink) !important;
+                line-height: 1.08;
+            }
+
+            h2 {
+                font-size: 1.85rem !important;
+                margin-bottom: 0.45rem !important;
+            }
+
+            h3 {
+                font-size: 1.45rem !important;
+                margin-bottom: 0.35rem !important;
+            }
+
+            h4 {
+                font-family: var(--th-sans) !important;
+                font-weight: 700 !important;
+                font-size: 0.85rem !important;
+                letter-spacing: 0.06em;
+                text-transform: uppercase;
+                color: var(--th-ink) !important;
+                margin-bottom: 0.5rem !important;
+            }
+
+            /* Highlighter-yellow sidebar */
+            [data-testid="stSidebar"],
+            [data-testid="stSidebar"] > div:first-child {
+                background-color: var(--th-yellow);
+                color: var(--th-ink);
+            }
+
+            [data-testid="stSidebar"] {
+                border-right: 2px solid var(--th-ink);
+            }
+
+            [data-testid="stSidebar"] h1 {
+                font-size: 2.25rem !important;
+                margin-bottom: 0.15rem !important;
+            }
+
+            [data-testid="stSidebar"] code {
+                background-color: var(--th-white);
+                color: var(--th-ink);
+                border: 1.5px solid var(--th-ink);
+                border-radius: 6px;
+                padding: 0.1rem 0.35rem;
+                font-size: 0.78rem;
+            }
+
+            [data-testid="stSidebar"] hr {
+                border-color: var(--th-ink) !important;
+                border-top-width: 1.5px !important;
+                opacity: 0.35;
+            }
+
+            /* Signature TextHyper hero & badges */
+            .th-hero {
+                background-color: var(--th-yellow);
+                border: 2px solid var(--th-ink);
+                box-shadow: 4px 4px 0 var(--th-ink);
+                border-radius: 12px;
+                padding: 1.5rem 1.75rem;
+                margin-bottom: 1.4rem;
+                display: flex;
+                justify-content: space-between;
+                align-items: flex-end;
+                gap: 1rem;
+                flex-wrap: wrap;
+            }
+
+            .th-kicker {
+                display: inline-block;
+                background-color: var(--th-ink);
+                color: var(--th-yellow);
+                font-family: var(--th-sans);
+                font-size: 0.72rem;
+                font-weight: 600;
+                letter-spacing: 0.08em;
+                text-transform: uppercase;
+                padding: 0.22rem 0.65rem;
+                border-radius: 999px;
+                margin-bottom: 0.6rem;
+            }
+
+            .th-hero-title {
+                font-size: clamp(2.1rem, 4.2vw, 3.1rem);
+                line-height: 1.02;
+                margin: 0 0 0.4rem 0;
+            }
+
+            .th-hero-sub {
+                font-family: var(--th-sans);
+                font-size: 0.96rem;
+                color: #242424;
+                margin: 0;
+                max-width: 68ch;
+                line-height: 1.48;
+            }
+
+            .th-hero-tag {
+                background-color: var(--th-white);
+                color: var(--th-ink);
+                border: 2px solid var(--th-ink);
+                box-shadow: 2px 2px 0 var(--th-ink);
+                border-radius: 999px;
+                padding: 0.32rem 0.85rem;
+                font-family: var(--th-sans);
+                font-size: 0.78rem;
+                font-weight: 600;
+                white-space: nowrap;
+            }
+
+            .th-badge {
+                display: inline-block;
+                border: 1.5px solid var(--th-ink);
+                border-radius: 999px;
+                padding: 0.14rem 0.62rem;
+                font-family: var(--th-sans);
+                font-size: 0.74rem;
+                font-weight: 600;
+                letter-spacing: 0.02em;
+                color: var(--th-ink);
+                line-height: 1.3;
+                white-space: nowrap;
+            }
+
+            .th-sidebar-user {
+                background-color: var(--th-white);
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                padding: 0.75rem 0.9rem;
+                margin-bottom: 0.85rem;
+                word-break: break-word;
+            }
+
+            .th-sidebar-user-label {
+                font-family: var(--th-sans);
+                font-size: 0.7rem;
+                font-weight: 700;
+                text-transform: uppercase;
+                letter-spacing: 0.07em;
+                color: var(--th-muted);
+                margin-bottom: 0.2rem;
+            }
+
+            .th-sidebar-user-email {
+                font-family: var(--th-sans);
+                font-size: 0.92rem;
+                font-weight: 600;
+                color: var(--th-ink);
+            }
+
+            .th-event-card {
+                background-color: var(--th-white);
+                border: 1.5px solid var(--th-ink);
+                box-shadow: 2px 2px 0 var(--th-ink);
+                border-radius: 8px;
+                padding: 0.6rem 0.8rem;
+                margin-bottom: 0.55rem;
+            }
+
+            .th-event-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 0.5rem;
+                flex-wrap: wrap;
+            }
+
+            .th-event-time {
+                font-family: var(--th-sans);
+                font-size: 0.76rem;
+                font-weight: 500;
+                color: var(--th-muted);
+                font-variant-numeric: tabular-nums;
+            }
+
+            .th-event-note {
+                font-family: var(--th-sans);
+                font-size: 0.88rem;
+                color: #242424;
+                margin-top: 0.35rem;
+                line-height: 1.4;
+            }
+
+            .th-page-pill {
+                text-align: center;
+                background-color: var(--th-white);
+                border: 1.5px solid var(--th-ink);
+                border-radius: 8px;
+                padding: 0.42rem 0.5rem;
+                font-family: var(--th-sans);
+                font-size: 0.84rem;
+                font-weight: 600;
+                color: var(--th-ink);
+            }
+
+            /* KPI metric cards */
+            [data-testid="stMetric"] {
+                background-color: var(--th-white);
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                padding: 0.9rem 1.05rem;
+            }
+
+            [data-testid="stMetricLabel"] p {
+                font-family: var(--th-sans) !important;
+                font-size: 0.76rem !important;
+                font-weight: 600 !important;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+                color: var(--th-muted) !important;
+            }
+
+            [data-testid="stMetricValue"] div {
+                font-family: var(--th-serif) !important;
+                font-size: 2.4rem !important;
+                font-weight: 400 !important;
+                color: var(--th-ink) !important;
+                line-height: 1.05;
+            }
+
+            /* Chart cards */
+            [data-testid="stVegaLiteChart"] {
+                background-color: var(--th-white);
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                padding: 0.85rem 0.9rem 0.45rem 0.9rem;
+            }
+
+            /* Forms & Expanders */
+            [data-testid="stForm"] {
+                background-color: var(--th-white);
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                padding: 1.15rem;
+            }
+
+            [data-testid="stExpander"] {
+                background-color: var(--th-white);
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                overflow: hidden;
+            }
+
+            [data-testid="stExpander"] details summary {
+                background-color: var(--th-white);
+                color: var(--th-ink);
+                font-weight: 600;
+                border-bottom: 1.5px solid rgba(17, 17, 17, 0.14);
+            }
+
+            [data-testid="stExpander"] details summary p {
+                font-family: var(--th-sans);
+                font-weight: 600;
+                color: var(--th-ink);
+            }
+
+            /* Dataframe wrapper */
+            [data-testid="stDataFrame"] {
+                border: 2px solid var(--th-ink);
+                box-shadow: 3px 3px 0 var(--th-ink);
+                border-radius: 10px;
+                overflow: hidden;
+                background-color: var(--th-white);
+            }
+
+            /* Inputs, selects, textareas */
+            [data-baseweb="input"] > div,
+            [data-baseweb="textarea"],
+            [data-baseweb="select"] > div {
+                background-color: var(--th-white) !important;
+                border: 1.5px solid var(--th-ink) !important;
+                border-radius: 8px !important;
+                color: var(--th-ink) !important;
+            }
+
+            [data-baseweb="input"] > div:focus-within,
+            [data-baseweb="textarea"]:focus-within,
+            [data-baseweb="select"] > div:focus-within {
+                border-color: var(--th-ink) !important;
+                box-shadow: 2px 2px 0 var(--th-ink) !important;
+            }
+
+            [data-baseweb="input"] input,
+            [data-baseweb="textarea"] textarea {
+                color: var(--th-ink) !important;
+                background-color: transparent !important;
+                font-family: var(--th-sans);
+            }
+
+            [data-baseweb="input"] input::placeholder,
+            [data-baseweb="textarea"] textarea::placeholder {
+                color: #6B6B6B !important;
+            }
+
+            /* Buttons */
+            button[data-testid="stBaseButton-primary"],
+            button[data-testid="stBaseButton-primaryFormSubmit"],
+            button[kind="primary"] {
+                background-color: var(--th-ink) !important;
+                color: var(--th-white) !important;
+                border: 2px solid var(--th-ink) !important;
+                border-radius: 8px !important;
+                box-shadow: 2px 2px 0 var(--th-ink);
+                font-weight: 600;
+                transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease;
+            }
+
+            button[data-testid="stBaseButton-primary"] p,
+            button[data-testid="stBaseButton-primaryFormSubmit"] p,
+            button[kind="primary"] p {
+                color: inherit !important;
+                font-weight: 600;
+            }
+
+            button[data-testid="stBaseButton-primary"]:hover:not(:disabled),
+            button[data-testid="stBaseButton-primaryFormSubmit"]:hover:not(:disabled),
+            button[kind="primary"]:hover:not(:disabled) {
+                background-color: var(--th-yellow) !important;
+                color: var(--th-ink) !important;
+                transform: translate(-1px, -1px);
+                box-shadow: 3px 3px 0 var(--th-ink);
+            }
+
+            button[data-testid="stBaseButton-secondary"],
+            button[data-testid="stBaseButton-secondaryFormSubmit"],
+            button[kind="secondary"] {
+                background-color: var(--th-white) !important;
+                color: var(--th-ink) !important;
+                border: 2px solid var(--th-ink) !important;
+                border-radius: 8px !important;
+                box-shadow: 2px 2px 0 var(--th-ink);
+                font-weight: 600;
+                transition: transform 0.1s ease, box-shadow 0.1s ease, background-color 0.1s ease;
+            }
+
+            button[data-testid="stBaseButton-secondary"] p,
+            button[data-testid="stBaseButton-secondaryFormSubmit"] p,
+            button[kind="secondary"] p {
+                color: inherit !important;
+                font-weight: 600;
+            }
+
+            button[data-testid="stBaseButton-secondary"]:hover:not(:disabled),
+            button[data-testid="stBaseButton-secondaryFormSubmit"]:hover:not(:disabled),
+            button[kind="secondary"]:hover:not(:disabled) {
+                background-color: var(--th-yellow) !important;
+                color: var(--th-ink) !important;
+                transform: translate(-1px, -1px);
+                box-shadow: 3px 3px 0 var(--th-ink);
+            }
+
+            button:disabled {
+                opacity: 0.45 !important;
+                box-shadow: none !important;
+            }
+
+            /* Tabs */
+            [data-baseweb="tab-list"] {
+                border-bottom: 2px solid var(--th-ink);
+                gap: 0.35rem;
+                margin-bottom: 0.75rem;
+            }
+
+            [data-baseweb="tab"] {
+                background-color: var(--th-white) !important;
+                color: var(--th-muted) !important;
+                border: 1.5px solid var(--th-ink) !important;
+                border-bottom: none !important;
+                border-radius: 8px 8px 0 0 !important;
+                padding: 0.45rem 1rem !important;
+                font-family: var(--th-sans);
+                font-weight: 600;
+            }
+
+            [data-baseweb="tab"] p {
+                color: inherit !important;
+                font-weight: 600;
+            }
+
+            [data-baseweb="tab"][aria-selected="true"] {
+                background-color: var(--th-ink) !important;
+                color: var(--th-yellow) !important;
+            }
+
+            [data-baseweb="tab-highlight"],
+            [data-baseweb="tab-border"] {
+                display: none !important;
+            }
+
+            /* Alerts & Dividers */
+            [data-testid="stAlert"] {
+                border: 1.5px solid var(--th-ink) !important;
+                border-radius: 8px !important;
+                box-shadow: 2px 2px 0 var(--th-ink);
+                color: var(--th-ink) !important;
+            }
+
+            hr {
+                border-top: 1.5px solid rgba(17, 17, 17, 0.22) !important;
+            }
+            </style>
+            """
+        ).strip(),
+        unsafe_allow_html=True,
+    )
+
+
 def init_session_state() -> None:
     """Initialize required Streamlit session state keys."""
     defaults: dict[str, Any] = {
@@ -235,8 +758,18 @@ def render_auth_sidebar() -> None:
 
         token: str | None = st.session_state.get("token")
         if token:
-            st.markdown("**Signed in as**")
-            st.write(st.session_state.get("user_email") or "Authenticated user")
+            user_email = html.escape(
+                str(st.session_state.get("user_email") or "Authenticated user")
+            )
+            st.markdown(
+                (
+                    '<div class="th-sidebar-user">'
+                    '<div class="th-sidebar-user-label">Signed in as</div>'
+                    f'<div class="th-sidebar-user-email">{user_email}</div>'
+                    "</div>"
+                ),
+                unsafe_allow_html=True,
+            )
             if st.button("Logout", use_container_width=True, type="secondary"):
                 clear_auth(("info", "You have been logged out."))
                 st.rerun()
@@ -306,13 +839,17 @@ def render_auth_sidebar() -> None:
 
 def render_welcome_view() -> None:
     """Render the unauthenticated landing screen."""
-    st.title("Job Application Tracker")
-    st.write(
-        "Track your job applications, manage interview stages, inspect timeline events, "
-        "and monitor your pipeline statistics in one place."
+    api_ok = check_api_health()
+    render_hero_banner(
+        kicker="Job Tracker · Editorial Desk",
+        title="Job Application Tracker",
+        subtitle=(
+            "Track your job applications, manage interview stages, inspect timeline events, "
+            "and monitor your pipeline statistics in one place."
+        ),
+        right_tag="API Online" if api_ok else "API Offline",
     )
 
-    api_ok = check_api_health()
     if api_ok:
         st.success(f"Backend API is reachable at `{API_BASE_URL}`.")
     else:
@@ -356,7 +893,7 @@ def render_summary_and_charts(token: str) -> None:
                 "Applications": [by_status[s] for s in STATUS_ORDER],
             }
         ).set_index("Status")
-        st.bar_chart(status_df, height=260)
+        st.bar_chart(status_df, height=260, color="#111111")
 
     with chart_right:
         st.subheader("Last 7 Days")
@@ -368,7 +905,7 @@ def render_summary_and_charts(token: str) -> None:
                     "Applications": [int(entry["count"]) for entry in last_7],
                 }
             ).set_index("Date")
-            st.bar_chart(daily_df, height=260)
+            st.bar_chart(daily_df, height=260, color="#111111")
         else:
             st.info("No recent activity to display.")
 
@@ -383,7 +920,10 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
         expanded=True,
     ):
         info_col1, info_col2, info_col3 = st.columns(3)
-        info_col1.markdown(f"**Status:** {format_status(current_status)}")
+        info_col1.markdown(
+            f"**Status:** {render_status_badge(current_status)}",
+            unsafe_allow_html=True,
+        )
         info_col1.markdown(f"**Applied:** {item.get('applied_at') or '—'}")
         info_col2.markdown(f"**Salary range:** {item.get('salary_range') or '—'}")
         url = item.get("url")
@@ -411,13 +951,26 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
                     st.caption("No events recorded yet.")
                 else:
                     for event in events:
-                        ev_type = format_status(str(event.get("type", "")))
-                        ev_time = format_timestamp(event.get("created_at"))
+                        ev_raw_type = str(event.get("type", ""))
+                        ev_time = html.escape(format_timestamp(event.get("created_at")))
                         ev_note = event.get("note")
-                        if ev_note:
-                            st.markdown(f"- **{ev_type}** · `{ev_time}` — {ev_note}")
-                        else:
-                            st.markdown(f"- **{ev_type}** · `{ev_time}`")
+                        note_html = (
+                            f'<div class="th-event-note">{html.escape(str(ev_note))}</div>'
+                            if ev_note
+                            else ""
+                        )
+                        st.markdown(
+                            (
+                                '<div class="th-event-card">'
+                                '<div class="th-event-header">'
+                                f"{render_status_badge(ev_raw_type)}"
+                                f'<span class="th-event-time">{ev_time}</span>'
+                                "</div>"
+                                f"{note_html}"
+                                "</div>"
+                            ),
+                            unsafe_allow_html=True,
+                        )
 
         with right_col:
             st.markdown("#### Update Status")
@@ -557,7 +1110,7 @@ def render_applications_tab(token: str) -> None:
         st.session_state["confirm_delete_id"] = None
         st.rerun()
     page_col.markdown(
-        f"<div style='text-align:center; padding-top:0.35rem;'>Page {page} / {total_pages}</div>",
+        f'<div class="th-page-pill">Page {page} / {total_pages}</div>',
         unsafe_allow_html=True,
     )
     if next_col.button("Next", disabled=page >= total_pages, use_container_width=True):
@@ -675,6 +1228,7 @@ def main() -> None:
         page_icon="📋",
         layout="wide",
     )
+    inject_texthyper_theme()
     init_session_state()
     render_auth_sidebar()
 
@@ -684,7 +1238,14 @@ def main() -> None:
         render_welcome_view()
         return
 
-    st.title("Job Application Dashboard")
+    render_hero_banner(
+        kicker="Pipeline Workspace",
+        title="Job Application Dashboard",
+        subtitle=(
+            "Monitor active interviews, track status transitions, and log every application note."
+        ),
+        right_tag=str(st.session_state.get("user_email") or "Active Session"),
+    )
     show_flash()
     render_summary_and_charts(token)
 
