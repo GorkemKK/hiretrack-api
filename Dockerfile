@@ -1,11 +1,13 @@
-FROM python:3.13-slim
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp
 
 WORKDIR /app
 
-RUN groupadd --system app && useradd --system --gid app --home-dir /app --no-create-home app
+RUN addgroup --gid 1001 --system app \
+    && adduser --uid 1001 --gid 1001 --system --home /tmp --no-create-home app
 
 COPY pyproject.toml alembic.ini ./
 COPY alembic ./alembic
@@ -13,9 +15,10 @@ COPY app ./app
 
 RUN pip install --no-cache-dir . \
     && rm -rf build *.egg-info \
-    && chown -R app:app /app
+    && chown -R root:app /app \
+    && chmod -R a+rX /app
 
-USER app
+USER 1001:1001
 
 EXPOSE 8000
 

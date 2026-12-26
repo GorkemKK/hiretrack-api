@@ -1,10 +1,11 @@
+import asyncio
 import hashlib
 import logging
 import uuid
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,7 +50,7 @@ async def register_user(db: AsyncSession, payload: UserCreate) -> User:
 
     user = User(
         email=normalized_email,
-        password_hash=hash_password(payload.password),
+        password_hash=await asyncio.to_thread(hash_password, payload.password),
     )
     db.add(user)
     try:
@@ -69,7 +70,7 @@ async def authenticate_user(db: AsyncSession, payload: UserLogin) -> User:
     """Verify credentials and return the authenticated user or raise 401."""
     user = await get_user_by_email(db, str(payload.email))
     target_hash = user.password_hash if user is not None else _DUMMY_PASSWORD_HASH
-    password_valid = verify_password(payload.password, target_hash)
+    password_valid = await asyncio.to_thread(verify_password, payload.password, target_hash)
     if user is None or not password_valid:
         logger.warning(
             "Failed login attempt email_hash=%s",
@@ -93,11 +94,7 @@ async def get_current_user(
         detail="Not authenticated",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    if (
-        credentials is None
-        or credentials.scheme.lower() != "bearer"
-        or not credentials.credentials
-    ):
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials:
         raise unauthorized
 
     claims = decode_access_token_claims(credentials.credentials)
@@ -118,8 +115,14 @@ async def get_current_user(
 
 async def revoke_user_tokens(db: AsyncSession, user: User) -> None:
     """Invalidate all previously issued access tokens for the user."""
-    user.token_version += 1
+    await db.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(token_version=User.token_version + 1)
+        .execution_options(synchronize_session=False)
+    )
     await db.commit()
+    await db.refresh(user)
 
 
 async def change_user_password(
@@ -128,11 +131,17 @@ async def change_user_password(
     payload: ChangePasswordRequest,
 ) -> None:
     """Verify the current password, update the password hash, and revoke existing tokens."""
-    if not verify_password(payload.current_password, user.password_hash):
+    if not await asyncio.to_thread(verify_password, payload.current_password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Current password is incorrect",
         )
-    user.password_hash = hash_password(payload.new_password)
-    user.token_version += 1
+    new_hash = await asyncio.to_thread(hash_password, payload.new_password)
+    await db.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(password_hash=new_hash, token_version=User.token_version + 1)
+        .execution_options(synchronize_session=False)
+    )
     await db.commit()
+    await db.refresh(user)

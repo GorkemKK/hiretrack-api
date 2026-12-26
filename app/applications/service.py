@@ -220,7 +220,20 @@ async def create_event(
     payload: EventCreate,
 ) -> Event:
     """Add a timeline event to an application owned by user_id."""
-    application = await get_application_for_user(db, user_id, application_id)
+    stmt = (
+        select(Application)
+        .where(
+            Application.id == application_id,
+            Application.user_id == user_id,
+        )
+        .with_for_update()
+    )
+    application = (await db.execute(stmt)).scalar_one_or_none()
+    if application is None:
+        raise HTTPException(
+            status_code=http_status.HTTP_404_NOT_FOUND,
+            detail="Application not found",
+        )
     if payload.type != application.status:
         raise HTTPException(
             status_code=http_status.HTTP_400_BAD_REQUEST,

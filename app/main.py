@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -30,24 +32,24 @@ class MaxBodySizeMiddleware:
             return
 
         headers = Headers(scope=scope)
-        content_length_raw = headers.get("content-length")
-        if content_length_raw is not None:
-            try:
-                content_length = int(content_length_raw)
-            except ValueError:
+        content_length_values = headers.getlist("content-length")
+        if len(content_length_values) > 1:
+            response = JSONResponse(
+                status_code=400,
+                content={"detail": "Invalid Content-Length header"},
+            )
+            await response(scope, receive, send)
+            return
+        if len(content_length_values) == 1:
+            content_length_raw = content_length_values[0]
+            if not (content_length_raw.isascii() and content_length_raw.isdigit()):
                 response = JSONResponse(
                     status_code=400,
                     content={"detail": "Invalid Content-Length header"},
                 )
                 await response(scope, receive, send)
                 return
-            if content_length < 0:
-                response = JSONResponse(
-                    status_code=400,
-                    content={"detail": "Invalid Content-Length header"},
-                )
-                await response(scope, receive, send)
-                return
+            content_length = int(content_length_raw)
             if content_length > self.max_bytes:
                 response = JSONResponse(
                     status_code=413,
@@ -113,9 +115,24 @@ class SecurityHeadersMiddleware:
                 headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
                 if self.is_prod:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+                    headers["Content-Security-Policy"] = (
+                        "default-src 'none'; frame-ancestors 'none'"
+                    )
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+class HardenedFastAPI(FastAPI):
+    """FastAPI subclass that wraps SecurityHeadersMiddleware outside ServerErrorMiddleware."""
+
+    def __init__(self, *args: Any, security_env: str = "dev", **kwargs: Any) -> None:
+        self._security_env = security_env
+        super().__init__(*args, **kwargs)
+
+    def build_middleware_stack(self) -> ASGIApp:
+        stack = super().build_middleware_stack()
+        return SecurityHeadersMiddleware(stack, env=self._security_env)
 
 
 def create_app(app_settings: Settings = settings) -> FastAPI:
@@ -123,12 +140,13 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     configure_logging(app_settings.LOG_LEVEL)
     docs_enabled = app_settings.ENV != "prod"
 
-    application = FastAPI(
+    application = HardenedFastAPI(
         title="Job Tracker API",
         version="0.1.0",
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
+        security_env=app_settings.ENV,
     )
 
     application.add_middleware(
@@ -138,10 +156,6 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     application.add_middleware(
         TrustedHostMiddleware,
         allowed_hosts=app_settings.ALLOWED_HOSTS,
-    )
-    application.add_middleware(
-        SecurityHeadersMiddleware,
-        env=app_settings.ENV,
     )
 
     @application.exception_handler(HTTPException)

@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import StaticPool
 
 TEST_SECRET_KEY = "0f9e8d7c6b5a4938271605f4e3d2c1b0a9f8e7d6c5b4a39281706f5e4d3c2b1a"
+TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
 os.environ["SECRET_KEY"] = TEST_SECRET_KEY
 os.environ["ENV"] = "test"
 os.environ["RATE_LIMIT_ENABLED"] = "false"
@@ -25,8 +27,6 @@ from app.core.config import settings  # noqa: E402
 from app.core.database import Base, get_db  # noqa: E402
 from app.core.rate_limit import rate_limiter  # noqa: E402
 from app.main import app  # noqa: E402
-
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 
 @event.listens_for(Engine, "connect")

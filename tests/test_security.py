@@ -12,17 +12,21 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Update
+from sqlalchemy.sql.selectable import Select
+from starlette.types import Message, Receive, Scope, Send
 
 from app.applications.models import Application, Event
 from app.auth import service as auth_service
+from app.auth.models import User
 from app.core.config import Settings, settings
+from app.core.rate_limit import RateLimiter
 from app.core.security import (
     TOKEN_AUDIENCE,
     TOKEN_ISSUER,
     TOKEN_TYPE_ACCESS,
     decode_access_token_claims,
 )
-from app.main import create_app
+from app.main import MaxBodySizeMiddleware, create_app
 
 VALID_SECRET = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
 
@@ -66,6 +70,12 @@ async def _create_app(
 # ---------------------------------------------------------------------------
 
 
+def test_settings_rejects_missing_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, SECRET_KEY=VALID_SECRET)  # type: ignore[call-arg]
+
+
 def test_settings_rejects_missing_secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SECRET_KEY", raising=False)
     with pytest.raises(ValidationError):
@@ -76,9 +86,14 @@ def test_settings_rejects_missing_secret_key(monkeypatch: pytest.MonkeyPatch) ->
     "bad_secret",
     [
         "a" * 31,
+        "a" * 40,
         "short-key",
+        " " + VALID_SECRET,
+        VALID_SECRET + " ",
         "change-me-" + "x" * 32,
         "CHANGE-ME-" + "x" * 32,
+        "changeme-" + "1a2b3c4d" * 4,
+        "CHANGEME-" + "1a2b3c4d" * 4,
         "dev-only-" + "x" * 32,
         "replace-me-" + "x" * 32,
         "your-secret-" + "x" * 32,
@@ -100,7 +115,7 @@ def test_settings_parses_allowed_hosts_formats() -> None:
     csv_cfg = Settings(
         _env_file=None,
         SECRET_KEY=VALID_SECRET,
-        ALLOWED_HOSTS="api.example.com, app.example.com , ",  # type: ignore[arg-type]
+        ALLOWED_HOSTS="api.example.com, app.example.com ",  # type: ignore[arg-type]
     )
     assert csv_cfg.ALLOWED_HOSTS == ["api.example.com", "app.example.com"]
 
@@ -111,7 +126,23 @@ def test_settings_parses_allowed_hosts_formats() -> None:
     )
     assert json_cfg.ALLOWED_HOSTS == ["one.example", "two.example"]
 
-    for invalid_hosts in ("", "   ", "[]", 123):
+    for invalid_hosts in (
+        "",
+        "   ",
+        "[]",
+        "api.example.com, app.example.com , ",
+        123,
+        "*",
+        "*.example.com",
+        "http://evil.com",
+        "localhost/path",
+        "localhost:8000",
+        "example.com.",
+        "api example.com",
+        ["api.example.com", "bad host"],
+        ["api.example.com", ""],
+        ["api.example.com", 123],
+    ):
         with pytest.raises(ValidationError):
             Settings(
                 _env_file=None,
@@ -168,12 +199,34 @@ def test_jwt_rejects_alg_none() -> None:
 async def test_logout_revokes_existing_token_immediately(
     client: AsyncClient,
     auth_headers: dict[str, str],
+    db_session: AsyncSession,
 ) -> None:
-    assert (await client.get("/auth/me", headers=auth_headers)).status_code == 200
+    me_resp = await client.get("/auth/me", headers=auth_headers)
+    assert me_resp.status_code == 200
+    user_id = uuid.UUID(me_resp.json()["id"])
 
-    logout_resp = await client.post("/auth/logout", headers=auth_headers)
+    real_execute = db_session.execute
+    update_statements: list[Update] = []
+
+    async def _capture_update(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(statement, Update):
+            update_statements.append(statement)
+        return await real_execute(statement, *args, **kwargs)
+
+    db_session.execute = _capture_update  # type: ignore[method-assign]
+    try:
+        logout_resp = await client.post("/auth/logout", headers=auth_headers)
+    finally:
+        db_session.execute = real_execute  # type: ignore[method-assign]
+
     assert logout_resp.status_code == 204
     assert logout_resp.content == b""
+    assert len(update_statements) == 1
+    assert "token_version + " in str(update_statements[0])
+
+    db_session.expire_all()
+    user_row = (await db_session.execute(select(User).where(User.id == user_id))).scalar_one()
+    assert user_row.token_version == 1
 
     assert (await client.get("/auth/me", headers=auth_headers)).status_code == 401
 
@@ -194,7 +247,12 @@ async def test_logout_revokes_existing_token_immediately(
 async def test_change_password_validation_and_token_revocation(
     client: AsyncClient,
     auth_headers: dict[str, str],
+    db_session: AsyncSession,
 ) -> None:
+    me_resp = await client.get("/auth/me", headers=auth_headers)
+    assert me_resp.status_code == 200
+    user_id = uuid.UUID(me_resp.json()["id"])
+
     wrong_current = await client.post(
         "/auth/change-password",
         json={"current_password": "WrongPassword!", "new_password": "NewStrongPassword1!"},
@@ -216,12 +274,31 @@ async def test_change_password_validation_and_token_revocation(
     )
     assert short_new.status_code == 422
 
-    ok = await client.post(
-        "/auth/change-password",
-        json={"current_password": "StrongPass123!", "new_password": "NewStrongPassword1!"},
-        headers=auth_headers,
-    )
+    real_execute = db_session.execute
+    update_statements: list[Update] = []
+
+    async def _capture_update(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(statement, Update):
+            update_statements.append(statement)
+        return await real_execute(statement, *args, **kwargs)
+
+    db_session.execute = _capture_update  # type: ignore[method-assign]
+    try:
+        ok = await client.post(
+            "/auth/change-password",
+            json={"current_password": "StrongPass123!", "new_password": "NewStrongPassword1!"},
+            headers=auth_headers,
+        )
+    finally:
+        db_session.execute = real_execute  # type: ignore[method-assign]
+
     assert ok.status_code == 204
+    assert len(update_statements) == 1
+    assert "token_version + " in str(update_statements[0])
+
+    db_session.expire_all()
+    user_row = (await db_session.execute(select(User).where(User.id == user_id))).scalar_one()
+    assert user_row.token_version == 1
 
     # Existing JWT is revoked
     assert (await client.get("/auth/me", headers=auth_headers)).status_code == 401
@@ -240,6 +317,9 @@ async def test_change_password_validation_and_token_revocation(
     )
     assert new_login.status_code == 200
     new_token = new_login.json()["access_token"]
+    new_claims = decode_access_token_claims(new_token)
+    assert new_claims is not None
+    assert new_claims["ver"] == 1
     assert (
         await client.get("/auth/me", headers={"Authorization": f"Bearer {new_token}"})
     ).status_code == 200
@@ -339,6 +419,43 @@ async def test_rate_limit_change_password(
     )
     assert limited.status_code == 429
     assert int(limited.headers["Retry-After"]) >= 1
+
+
+def test_rate_limiter_bounds_keys_under_churn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    limiter = RateLimiter(max_keys=5, sweep_interval=100)
+
+    for idx in range(25):
+        assert limiter.check(f"key-{idx}", limit=2, window_seconds=60) is None
+        assert len(limiter._buckets) <= 5
+        assert len(limiter._expiries) <= 5
+
+    assert "key-0" not in limiter._buckets
+    assert "key-24" in limiter._buckets
+    assert limiter.check("key-24", limit=2, window_seconds=60) is None
+    assert limiter.check("key-24", limit=2, window_seconds=60) is not None
+
+
+def test_rate_limiter_sweeps_expired_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    now = 100.0
+    monkeypatch.setattr("app.core.rate_limit.time.monotonic", lambda: now)
+
+    limiter = RateLimiter(max_keys=10, sweep_interval=2)
+    assert limiter.check("stale-1", limit=5, window_seconds=10) is None
+    assert limiter.check("stale-2", limit=5, window_seconds=10) is None
+    assert "stale-1" in limiter._buckets
+    assert "stale-2" in limiter._buckets
+
+    now = 111.0
+    assert limiter.check("fresh", limit=5, window_seconds=60) is None
+    assert limiter.check("fresh", limit=5, window_seconds=60) is None
+
+    assert "stale-1" not in limiter._buckets
+    assert "stale-2" not in limiter._buckets
+    assert "stale-1" not in limiter._expiries
+    assert "stale-2" not in limiter._expiries
+    assert "fresh" in limiter._buckets
 
 
 # ---------------------------------------------------------------------------
@@ -651,12 +768,26 @@ async def test_manual_event_requires_matching_status_and_bumps_updated_at(
     app_row.updated_at = old_ts
     await db_session.commit()
 
-    matching = await client.post(
-        f"/applications/{app_id}/events",
-        json={"type": "applied", "note": "Sent cover letter"},
-        headers=auth_headers,
-    )
+    real_execute = db_session.execute
+    app_selects: list[Select[Any]] = []
+
+    async def _capture_select(statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(statement, Select) and "applications" in str(statement):
+            app_selects.append(statement)
+        return await real_execute(statement, *args, **kwargs)
+
+    db_session.execute = _capture_select  # type: ignore[method-assign]
+    try:
+        matching = await client.post(
+            f"/applications/{app_id}/events",
+            json={"type": "applied", "note": "Sent cover letter"},
+            headers=auth_headers,
+        )
+    finally:
+        db_session.execute = real_execute  # type: ignore[method-assign]
+
     assert matching.status_code == 201
+    assert any(stmt._for_update_arg is not None for stmt in app_selects)
 
     refreshed = (await client.get(f"/applications/{app_id}", headers=auth_headers)).json()
     updated_at = datetime.fromisoformat(refreshed["updated_at"])
@@ -697,9 +828,92 @@ async def test_prod_app_disables_docs_and_sets_hsts() -> None:
             health.headers["Strict-Transport-Security"]
             == "max-age=31536000; includeSubDomains"
         )
+        assert (
+            health.headers["Content-Security-Policy"]
+            == "default-src 'none'; frame-ancestors 'none'"
+        )
         assert (await prod_client.get("/docs")).status_code == 404
         assert (await prod_client.get("/redoc")).status_code == 404
         assert (await prod_client.get("/openapi.json")).status_code == 404
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+async def test_security_headers_present_on_unhandled_500_response(env: str) -> None:
+    app_settings = Settings(
+        _env_file=None,
+        ENV=env,  # type: ignore[arg-type]
+        SECRET_KEY=VALID_SECRET,
+        ALLOWED_HOSTS=["api.example.com"],
+    )
+    boom_app = create_app(app_settings=app_settings)
+
+    @boom_app.get("/boom")
+    async def _boom() -> dict[str, str]:
+        raise RuntimeError("boom")
+
+    transport = ASGITransport(app=boom_app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="https://api.example.com") as boom_client:
+        response = await boom_client.get("/boom")
+
+    assert response.status_code == 500
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Frame-Options"] == "DENY"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Permissions-Policy"] == "geolocation=(), microphone=(), camera=()"
+    if env == "prod":
+        assert (
+            response.headers["Strict-Transport-Security"]
+            == "max-age=31536000; includeSubDomains"
+        )
+        assert (
+            response.headers["Content-Security-Policy"]
+            == "default-src 'none'; frame-ancestors 'none'"
+        )
+    else:
+        assert "Strict-Transport-Security" not in response.headers
+        assert "Content-Security-Policy" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "raw_headers",
+    [
+        [(b"content-length", b"2"), (b"content-length", b"2")],
+        [(b"content-length", b"+2")],
+        [(b"content-length", b"1_0")],
+        [(b"content-length", b"-1")],
+        [(b"content-length", b" 2")],
+        [(b"content-length", "\u00b2".encode("latin-1"))],
+    ],
+)
+async def test_max_body_size_raw_asgi_rejects_malformed_content_length(
+    raw_headers: list[tuple[bytes, bytes]],
+) -> None:
+    downstream_called = False
+    sent_messages: list[Message] = []
+
+    async def downstream(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        nonlocal downstream_called
+        downstream_called = True
+
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    async def send(message: Message) -> None:
+        sent_messages.append(message)
+
+    middleware = MaxBodySizeMiddleware(downstream, max_bytes=1024)
+    scope: Scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/auth/register",
+        "headers": raw_headers,
+    }
+    await middleware(scope, receive, send)
+
+    assert not downstream_called
+    start = next(msg for msg in sent_messages if msg["type"] == "http.response.start")
+    assert start["status"] == 400
 
 
 async def test_trusted_host_rejects_evil_host(client: AsyncClient) -> None:

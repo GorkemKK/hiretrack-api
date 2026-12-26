@@ -8,6 +8,7 @@ import os
 import textwrap
 from datetime import UTC, date, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pandas as pd
@@ -72,6 +73,14 @@ class ApiError(Exception):
         self.status_code = status_code
 
 
+def _sanitize_for_log(text: str, limit: int = 300) -> str:
+    """Escape control characters and truncate text to prevent log forging."""
+    truncated = text[:limit]
+    return "".join(
+        f"\\x{ord(c):02x}" if (ord(c) < 0x20 or ord(c) == 0x7F) else c for c in truncated
+    )
+
+
 def extract_error_detail(response: httpx.Response) -> str:
     """Extract a readable error message from an API error response."""
     try:
@@ -80,7 +89,7 @@ def extract_error_detail(response: httpx.Response) -> str:
         logger.warning(
             "Non-JSON API error response (status=%s): %s",
             response.status_code,
-            response.text[:300],
+            _sanitize_for_log(response.text),
         )
         return f"Request failed with status {response.status_code}."
 
@@ -141,19 +150,49 @@ def api_request(
     if response.status_code == 204 or not response.content:
         return None
 
-    return response.json()
+    try:
+        return response.json()
+    except ValueError as exc:
+        logger.warning(
+            "Non-JSON API success response (status=%s): %s",
+            response.status_code,
+            _sanitize_for_log(response.text),
+        )
+        raise ApiError(
+            "Received an unexpected response from the backend.",
+            status_code=response.status_code,
+        ) from exc
 
 
-def is_safe_http_url(url: str) -> bool:
-    """Return True if url starts with an http:// or https:// scheme (case-insensitive)."""
-    return url.lower().startswith(("http://", "https://"))
+def is_safe_http_url(url: str | None) -> bool:
+    """Return True if url is a safe http:// or https:// URL without credentials or control chars."""
+    if not isinstance(url, str):
+        return False
+    cleaned = url.strip()
+    if not cleaned:
+        return False
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in cleaned):
+        return False
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    if not parsed.hostname:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    return True
 
 
 def _clamp_cookie_max_age(value: Any) -> int:
     """Clamp cookie max-age to a safe [60, 86400] second window."""
+    if isinstance(value, bool):
+        return COOKIE_MAX_AGE
     try:
         parsed = int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         parsed = COOKIE_MAX_AGE
     return max(MIN_COOKIE_MAX_AGE, min(MAX_COOKIE_MAX_AGE, parsed))
 
@@ -909,6 +948,8 @@ def clear_auth(message: tuple[str, str] | None = None) -> None:
     st.session_state["last_filters"] = None
     st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = None
+    st.session_state.pop("filter_date_from", None)
+    st.session_state.pop("filter_date_to", None)
     st.session_state["cookie_max_age"] = COOKIE_MAX_AGE
     st.session_state["logged_out"] = True
     st.session_state["pending_cookie_op"] = ("clear", None)
@@ -921,7 +962,7 @@ def handle_api_error(exc: ApiError) -> None:
     if exc.status_code == 401 and st.session_state.get("token"):
         clear_auth(("warning", "Your session expired or is invalid. Please log in again."))
         st.rerun()
-    st.error(exc.message)
+    render_inline_alert("error", exc.message)
 
 
 def check_api_health() -> bool:
@@ -957,6 +998,8 @@ def complete_login(email: str, password: str) -> None:
     st.session_state["last_filters"] = None
     st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = None
+    st.session_state.pop("filter_date_from", None)
+    st.session_state.pop("filter_date_to", None)
     st.session_state["cookie_max_age"] = cookie_max_age
     st.session_state["logged_out"] = False
     st.session_state["pending_cookie_op"] = ("set", access_token)
@@ -981,11 +1024,16 @@ def render_auth_sidebar() -> None:
                 "</div>"
             )
             if st.button("Logout", use_container_width=True, type="secondary"):
+                flash: tuple[str, str] = ("info", "You have been logged out.")
                 try:
                     api_request("POST", "/auth/logout", token=token)
                 except ApiError as exc:
                     logger.warning("Best-effort logout call failed (status=%s)", exc.status_code)
-                clear_auth(("info", "You have been logged out."))
+                    flash = (
+                        "warning",
+                        "Signed out locally, but server session revocation could not be confirmed.",
+                    )
+                clear_auth(flash)
                 st.rerun()
             return
 
@@ -1005,7 +1053,7 @@ def render_auth_sidebar() -> None:
                         set_flash("success", "Welcome back!")
                         st.rerun()
                     except ApiError as exc:
-                        st.error(exc.message)
+                        render_inline_alert("error", exc.message)
 
         with register_tab:
             with st.form("register_form"):
@@ -1041,7 +1089,7 @@ def render_auth_sidebar() -> None:
                             json={"email": reg_email.strip(), "password": reg_password},
                         )
                     except ApiError as exc:
-                        st.error(exc.message)
+                        render_inline_alert("error", exc.message)
                     else:
                         try:
                             complete_login(reg_email, reg_password)
@@ -1132,10 +1180,9 @@ def render_application_inspector(
     app_id = str(item["id"])
     current_status = str(item["status"])
 
-    with st.expander(
-        f"Details & actions: {item['company']} — {item['role']} ({format_status(current_status)})",
-        expanded=True,
-    ):
+    with st.expander("Details & actions", expanded=True):
+        company_safe = html.escape(str(item.get("company") or ""), quote=True)
+        role_safe = html.escape(str(item.get("role") or ""), quote=True)
         applied_safe = html.escape(str(item.get("applied_at") or "—"), quote=True)
         salary_safe = html.escape(str(item.get("salary_range") or "—"), quote=True)
         created_safe = html.escape(format_timestamp(item.get("created_at")), quote=True)
@@ -1158,13 +1205,15 @@ def render_application_inspector(
             else ""
         )
         st.html(
+            '<div class="th-event-header" style="margin-bottom: 0.65rem;">'
+            f'<strong style="word-break: break-word;">{company_safe} — {role_safe}</strong>'
+            f"{render_status_badge(current_status)}"
+            "</div>"
             '<div class="th-meta-grid">'
-            f'<div class="th-meta-item"><strong>Status:</strong> '
-            f"{render_status_badge(current_status)}</div>"
-            f'<div class="th-meta-item"><strong>Salary range:</strong> {salary_safe}</div>'
-            f'<div class="th-meta-item"><strong>Created:</strong> {created_safe}</div>'
             f'<div class="th-meta-item"><strong>Applied:</strong> {applied_safe}</div>'
+            f'<div class="th-meta-item"><strong>Salary range:</strong> {salary_safe}</div>'
             f'<div class="th-meta-item"><strong>URL:</strong> {url_html}</div>'
+            f'<div class="th-meta-item"><strong>Created:</strong> {created_safe}</div>'
             f'<div class="th-meta-item"><strong>Updated:</strong> {updated_safe}</div>'
             "</div>"
             f"{note_html}"

@@ -9,9 +9,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -36,18 +41,21 @@ jobs:
       - name: Run pytest with coverage
         env:
           ENV: test
+          DATABASE_URL: "sqlite+aiosqlite:///:memory:"
         run: pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 
       - name: Audit Python dependencies
         run: |
-          pip install pip-audit
+          pip install pip-audit==2.10.1
           pip-audit --skip-editable
+          pip-audit -r dashboard/requirements.txt
 
   postgres-migrations:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16-alpine
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
         env:
           POSTGRES_USER: postgres
           # Ephemeral credential used solely for this disposable CI service container.
@@ -88,6 +96,7 @@ jobs:
   docker-build:
     needs: [lint-and-test, postgres-migrations]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
