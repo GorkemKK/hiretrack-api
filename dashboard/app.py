@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import json
 import math
 import os
 import textwrap
@@ -13,6 +14,9 @@ import streamlit as st
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
 REQUEST_TIMEOUT = 10.0
+COOKIE_NAME = "jt_access_token"
+COOKIE_MAX_AGE = 3600
+COOKIE_IFRAME_TITLE = "jt-cookie-sync"
 
 STATUS_ORDER: list[str] = [
     "applied",
@@ -442,11 +446,34 @@ def inject_texthyper_theme() -> None:
             }
             /* Chart cards */
             [data-testid="stVegaLiteChart"] {
+                box-sizing: border-box;
+                width: 100%;
+                overflow: hidden;
                 background-color: var(--th-white);
                 border: 2px solid var(--th-ink);
                 box-shadow: 3px 3px 0 var(--th-ink);
                 border-radius: 10px;
                 padding: 0.85rem 0.9rem 0.45rem 0.9rem;
+            }
+            /* Hide cookie-sync iframe visually while keeping script execution active */
+            [data-testid="stElementContainer"]:has(iframe[title="jt-cookie-sync"]),
+            .stElementContainer:has(iframe[title="jt-cookie-sync"]) {
+                height: 0 !important;
+                min-height: 0 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                overflow: hidden !important;
+                position: absolute !important;
+                pointer-events: none !important;
+            }
+            iframe[title="jt-cookie-sync"] {
+                position: absolute !important;
+                width: 0 !important;
+                height: 0 !important;
+                border: 0 !important;
+                overflow: hidden !important;
+                opacity: 0 !important;
+                pointer-events: none !important;
             }
             /* Forms & Expanders */
             [data-testid="stForm"] {
@@ -474,13 +501,57 @@ def inject_texthyper_theme() -> None:
                 font-weight: 600;
                 color: var(--th-ink);
             }
-            /* Dataframe wrapper */
-            [data-testid="stDataFrame"] {
+            /* Full-width TextHyper editorial HTML table */
+            .th-table-wrap {
+                width: 100%;
+                overflow-x: auto;
                 border: 2px solid var(--th-ink);
                 box-shadow: 3px 3px 0 var(--th-ink);
                 border-radius: 10px;
-                overflow: hidden;
                 background-color: var(--th-white);
+                margin: 0.45rem 0 0.9rem 0;
+            }
+            .th-table {
+                width: 100%;
+                border-collapse: collapse;
+                font-family: var(--th-sans);
+                font-size: 0.9rem;
+            }
+            .th-table thead th {
+                background-color: #FFF4B8;
+                color: var(--th-ink);
+                text-align: left;
+                font-size: 0.74rem;
+                font-weight: 700;
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+                padding: 0.72rem 0.95rem;
+                border-bottom: 2px solid var(--th-ink);
+                white-space: nowrap;
+            }
+            .th-table tbody td {
+                padding: 0.72rem 0.95rem;
+                border-bottom: 1.5px solid rgba(17, 17, 17, 0.12);
+                color: var(--th-ink);
+                vertical-align: middle;
+            }
+            .th-table tbody tr:last-child td {
+                border-bottom: none;
+            }
+            .th-table tbody tr:hover td {
+                background-color: var(--th-paper);
+            }
+            .th-link {
+                color: var(--th-ink);
+                font-weight: 600;
+                text-decoration: underline;
+                text-underline-offset: 2px;
+                text-decoration-thickness: 1.5px;
+                white-space: nowrap;
+            }
+            .th-link:hover {
+                background-color: var(--th-yellow);
+                text-decoration-color: var(--th-ink);
             }
             /* Inputs, selects, textareas (Streamlit >=1.40 BaseWeb & 1.69+ React Aria) */
             [data-baseweb="input"] > div,
@@ -640,10 +711,82 @@ def init_session_state() -> None:
         "confirm_delete_id": None,
         "selected_app_id": None,
         "create_form_version": 0,
+        "pending_cookie_op": None,
+        "logged_out": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
+
+
+def _build_cookie_script(action: str, token: str | None) -> str:
+    """Build a minimal same-origin iframe script that sets or clears the auth cookie."""
+    name_js = json.dumps(COOKIE_NAME)
+    if action == "set" and token:
+        token_js = json.dumps(token).replace("</", "<\\/")
+        assignment = (
+            f"{name_js} + '=' + encodeURIComponent({token_js})"
+            f" + '; Path=/; Max-Age={COOKIE_MAX_AGE}; SameSite=Lax'"
+        )
+    else:
+        assignment = f"{name_js} + '=; Path=/; Max-Age=0; SameSite=Lax'"
+    return (
+        "<script>"
+        "(function(){"
+        "try{"
+        f"window.parent.document.cookie = {assignment};"
+        "}catch(_err){}"
+        "})();"
+        "</script>"
+    )
+
+
+def flush_pending_cookie_op() -> None:
+    """Emit a hidden same-origin iframe on the post-rerun render to sync the auth cookie."""
+    op = st.session_state.get("pending_cookie_op")
+    if not op:
+        return
+    action, token = op
+    if (action == "set" and token) or action == "clear":
+        # Use st.iframe (same-origin srcdoc with allow-same-origin allow-scripts)
+        # instead of deprecated st.components.v1.html.
+        st.iframe(
+            _build_cookie_script(action, token),
+            width=1,
+            height=1,
+            tab_index=-1,
+            alt=COOKIE_IFRAME_TITLE,
+        )
+    st.session_state["pending_cookie_op"] = None
+
+
+def restore_session_from_cookie() -> None:
+    """Restore an authenticated session from the browser cookie on fresh loads."""
+    if st.session_state.get("token") is not None:
+        return
+    if st.session_state.get("logged_out"):
+        return
+    if st.session_state.get("pending_cookie_op") is not None:
+        return
+
+    try:
+        cookie_token = st.context.cookies.get(COOKIE_NAME)
+    except (AttributeError, KeyError, RuntimeError):
+        cookie_token = None
+
+    if not cookie_token:
+        return
+
+    try:
+        me = api_request("GET", "/auth/me", token=cookie_token)
+    except ApiError as exc:
+        if exc.status_code == 401:
+            st.session_state["pending_cookie_op"] = ("clear", None)
+            flush_pending_cookie_op()
+        return
+
+    st.session_state["token"] = cookie_token
+    st.session_state["user_email"] = me.get("email")
 
 
 def set_flash(level: str, message: str) -> None:
@@ -676,6 +819,8 @@ def clear_auth(message: tuple[str, str] | None = None) -> None:
     st.session_state["last_filters"] = None
     st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = None
+    st.session_state["logged_out"] = True
+    st.session_state["pending_cookie_op"] = ("clear", None)
     if message:
         set_flash(*message)
 
@@ -718,6 +863,8 @@ def complete_login(email: str, password: str) -> None:
     st.session_state["last_filters"] = None
     st.session_state["confirm_delete_id"] = None
     st.session_state["selected_app_id"] = None
+    st.session_state["logged_out"] = False
+    st.session_state["pending_cookie_op"] = ("set", access_token)
 
 
 def render_auth_sidebar() -> None:
@@ -1012,6 +1159,52 @@ def render_application_inspector(token: str, item: dict[str, Any]) -> None:
                     st.rerun()
 
 
+def render_applications_table(items: list[dict[str, Any]]) -> None:
+    """Render a full-width TextHyper editorial HTML table for applications."""
+    rows_html: list[str] = []
+    for item in items:
+        company = html.escape(str(item.get("company") or ""), quote=True)
+        role = html.escape(str(item.get("role") or ""), quote=True)
+        status_badge = render_status_badge(str(item.get("status") or ""))
+        applied = html.escape(str(item.get("applied_at") or "—"), quote=True)
+        salary = html.escape(str(item.get("salary_range") or "—"), quote=True)
+        raw_url = str(item.get("url") or "").strip()
+        if raw_url.startswith(("http://", "https://")):
+            safe_url = html.escape(raw_url, quote=True)
+            url_cell = (
+                f'<a class="th-link" href="{safe_url}" '
+                'target="_blank" rel="noopener noreferrer">Open ↗</a>'
+            )
+        else:
+            url_cell = "—"
+        rows_html.append(
+            "<tr>"
+            f"<td><strong>{company}</strong></td>"
+            f"<td>{role}</td>"
+            f"<td>{status_badge}</td>"
+            f"<td>{applied}</td>"
+            f"<td>{salary}</td>"
+            f"<td>{url_cell}</td>"
+            "</tr>"
+        )
+    table_html = (
+        '<div class="th-table-wrap">'
+        '<table class="th-table">'
+        "<thead><tr>"
+        "<th>Company</th>"
+        "<th>Role</th>"
+        "<th>Status</th>"
+        "<th>Applied</th>"
+        "<th>Salary</th>"
+        "<th>URL</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows_html)}</tbody>"
+        "</table>"
+        "</div>"
+    )
+    st.html(table_html)
+
+
 def render_applications_tab(token: str) -> None:
     """Render search, filters, paginated applications table, and inspector panel."""
     filter_col1, filter_col2, filter_col3 = st.columns([3, 2, 1])
@@ -1080,25 +1273,7 @@ def render_applications_tab(token: str) -> None:
         st.session_state["confirm_delete_id"] = None
         st.rerun()
 
-    table_rows = [
-        {
-            "Company": item.get("company", ""),
-            "Role": item.get("role", ""),
-            "Status": format_status(str(item.get("status", ""))),
-            "Applied": item.get("applied_at") or "",
-            "Salary": item.get("salary_range") or "—",
-            "URL": item.get("url") or None,
-        }
-        for item in items
-    ]
-    st.dataframe(
-        pd.DataFrame(table_rows),
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "URL": st.column_config.LinkColumn("URL", display_text="Open"),
-        },
-    )
+    render_applications_table(items)
 
     items_by_id = {str(item["id"]): item for item in items}
     item_ids = list(items_by_id.keys())
@@ -1192,6 +1367,8 @@ def main() -> None:
     )
     inject_texthyper_theme()
     init_session_state()
+    flush_pending_cookie_op()
+    restore_session_from_cookie()
     render_auth_sidebar()
 
     token: str | None = st.session_state.get("token")
