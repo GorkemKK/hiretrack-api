@@ -11,20 +11,20 @@ import streamlit as st
 try:
     from dashboard.api_client import (
         ApiError,
-        _normalize_client_ip,
         api_request,
         clamp_cookie_max_age,
         logger,
+        resolve_client_ip,
     )
     from dashboard.constants import COOKIE_IFRAME_TITLE, COOKIE_MAX_AGE, COOKIE_NAME
     from dashboard.theme import render_inline_alert
 except ImportError:
     from api_client import (
         ApiError,
-        _normalize_client_ip,
         api_request,
         clamp_cookie_max_age,
         logger,
+        resolve_client_ip,
     )
     from constants import COOKIE_IFRAME_TITLE, COOKIE_MAX_AGE, COOKIE_NAME
     from theme import render_inline_alert
@@ -32,24 +32,20 @@ except ImportError:
 
 def get_browser_client_ip() -> str | None:
     """Safely read the browser client IP from Streamlit context when available."""
+    peer_ip: str | None = None
     try:
-        ip_address = getattr(st.context, "ip_address", None)
-        normalized = _normalize_client_ip(ip_address)
-        if normalized:
-            return normalized
+        peer_ip = getattr(st.context, "ip_address", None)
     except (AttributeError, KeyError, RuntimeError):
-        pass
+        peer_ip = None
 
+    xff: str | None = None
     try:
         headers = st.context.headers
         xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for")
-        if xff:
-            first_ip = str(xff).split(",", 1)[0]
-            return _normalize_client_ip(first_ip)
     except (AttributeError, KeyError, RuntimeError):
-        pass
+        xff = None
 
-    return None
+    return resolve_client_ip(peer_ip, x_forwarded_for=xff)
 
 
 def init_session_state() -> None:

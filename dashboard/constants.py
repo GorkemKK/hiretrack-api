@@ -52,7 +52,7 @@ ALLOWED_TRANSITIONS: dict[str, list[str]] = {
     "ghosted": ["interview", "technical", "offer", "rejected", "withdrawn"],
     "rejected": ["applied", "interview", "technical", "offer"],
     "withdrawn": ["applied"],
-    "accepted": ["withdrawn"],
+    "accepted": ["offer", "withdrawn"],
 }
 
 ACTIVE_STATUSES = {"applied", "interview", "technical"}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
@@ -60,6 +61,95 @@ def test_dashboard_constants_match_backend_statuses_and_transitions() -> None:
 )
 def test_is_safe_http_url(url: str | None, expected: bool) -> None:
     assert api_client.is_safe_http_url(url) is expected
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected"),
+    [
+        (None, ()),
+        ("", ()),
+        ("0.0.0.0/0", ()),
+        ("::/0", ()),
+        ("0.0.0.0/0, ::/0, invalid, 172.16.0.0/12", (ipaddress.ip_network("172.16.0.0/12"),)),
+        (
+            ["172.16.0.0/12", " 10.0.0.0/8 ", "0.0.0.0/0", "not-a-cidr"],
+            (ipaddress.ip_network("172.16.0.0/12"), ipaddress.ip_network("10.0.0.0/8")),
+        ),
+    ],
+)
+def test_parse_trusted_proxy_networks(
+    raw_value: str | list[str] | None,
+    expected: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...],
+) -> None:
+    assert api_client._parse_trusted_proxy_networks(raw_value) == expected
+
+
+@pytest.mark.parametrize(
+    ("peer_ip", "x_forwarded_for", "trusted_proxy_ips", "expected"),
+    [
+        (None, "203.0.113.10", "172.16.0.0/12", None),
+        ("not-an-ip", "203.0.113.10", "172.16.0.0/12", None),
+        ("203.0.113.5", "1.2.3.4, 203.0.113.10", "172.16.0.0/12", "203.0.113.5"),
+        ("172.18.0.1", "1.2.3.4, 203.0.113.10", "", "172.18.0.1"),
+        ("172.18.0.1", "1.2.3.4, 203.0.113.10", "0.0.0.0/0,::/0", "172.18.0.1"),
+        ("172.18.0.1", "1.2.3.4, 203.0.113.10", "172.16.0.0/12", "203.0.113.10"),
+        (
+            "172.18.0.1",
+            "1.2.3.4, 203.0.113.10, 10.0.0.5",
+            "172.16.0.0/12,10.0.0.0/8",
+            "203.0.113.10",
+        ),
+        ("172.18.0.1", "203.0.113.10, not-an-ip", "172.16.0.0/12", "172.18.0.1"),
+        ("172.18.0.1", "10.0.0.2, 172.18.0.5", "172.16.0.0/12,10.0.0.0/8", "172.18.0.1"),
+        ("172.18.0.1", "   ", "172.16.0.0/12", "172.18.0.1"),
+        (" 172.18.0.1 ", None, "172.16.0.0/12", "172.18.0.1"),
+    ],
+)
+def test_resolve_client_ip(
+    peer_ip: str | None,
+    x_forwarded_for: str | None,
+    trusted_proxy_ips: str,
+    expected: str | None,
+) -> None:
+    assert (
+        api_client.resolve_client_ip(
+            peer_ip,
+            x_forwarded_for=x_forwarded_for,
+            trusted_proxy_ips=trusted_proxy_ips,
+        )
+        == expected
+    )
+
+
+def test_resolve_client_ip_reads_env_when_trusted_proxy_ips_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "172.16.0.0/12,10.0.0.0/8")
+    assert (
+        api_client.resolve_client_ip(
+            "172.18.0.1",
+            x_forwarded_for="1.2.3.4, 203.0.113.10, 10.0.0.5",
+        )
+        == "203.0.113.10"
+    )
+
+    monkeypatch.setenv("TRUSTED_PROXY_IPS", "")
+    assert (
+        api_client.resolve_client_ip(
+            "172.18.0.1",
+            x_forwarded_for="1.2.3.4, 203.0.113.10",
+        )
+        == "172.18.0.1"
+    )
+
+    monkeypatch.delenv("TRUSTED_PROXY_IPS", raising=False)
+    assert (
+        api_client.resolve_client_ip(
+            "172.18.0.1",
+            x_forwarded_for="203.0.113.10",
+        )
+        == "172.18.0.1"
+    )
 
 
 def test_sanitize_for_log_escapes_control_chars_and_truncates() -> None:

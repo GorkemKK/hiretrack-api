@@ -65,6 +65,66 @@ def _normalize_client_ip(client_ip: str | None) -> str | None:
         return None
 
 
+def _parse_trusted_proxy_networks(
+    raw_value: str | list[str] | tuple[str, ...] | None,
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    """Parse trusted proxy IPs/CIDRs, skipping invalid entries and rejecting wildcards."""
+    if raw_value is None:
+        return ()
+    entries = raw_value.split(",") if isinstance(raw_value, str) else raw_value
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for entry in entries:
+        if not isinstance(entry, str):
+            continue
+        cleaned = entry.strip()
+        if not cleaned:
+            continue
+        try:
+            network = ipaddress.ip_network(cleaned, strict=False)
+        except ValueError:
+            continue
+        if network.prefixlen == 0:
+            continue
+        networks.append(network)
+    return tuple(networks)
+
+
+def resolve_client_ip(
+    peer_ip: str | None,
+    x_forwarded_for: str | None = None,
+    trusted_proxy_ips: str | list[str] | tuple[str, ...] | None = None,
+) -> str | None:
+    """Resolve client IP, trusting X-Forwarded-For only from configured trusted proxies."""
+    normalized_peer = _normalize_client_ip(peer_ip)
+    if normalized_peer is None:
+        return None
+
+    raw_trusted = (
+        os.getenv("TRUSTED_PROXY_IPS", "") if trusted_proxy_ips is None else trusted_proxy_ips
+    )
+    trusted_networks = _parse_trusted_proxy_networks(raw_trusted)
+    if not trusted_networks:
+        return normalized_peer
+
+    peer_addr = ipaddress.ip_address(normalized_peer)
+    if not any(peer_addr in net for net in trusted_networks):
+        return normalized_peer
+
+    if not isinstance(x_forwarded_for, str) or not x_forwarded_for.strip():
+        return normalized_peer
+
+    for raw_part in reversed(x_forwarded_for.split(",")):
+        part = _normalize_client_ip(raw_part)
+        if part is None:
+            return normalized_peer
+        candidate_addr = ipaddress.ip_address(part)
+        if any(candidate_addr in net for net in trusted_networks):
+            continue
+        return part
+
+    return normalized_peer
+
+
 def is_safe_http_url(url: str | None) -> bool:
     """Return True if url is a safe http:// or https:// URL without credentials or control chars."""
     if not isinstance(url, str):

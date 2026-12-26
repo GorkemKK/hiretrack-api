@@ -87,7 +87,7 @@ ALLOWED_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
         }
     ),
     ApplicationStatus.WITHDRAWN: frozenset({ApplicationStatus.APPLIED}),
-    ApplicationStatus.ACCEPTED: frozenset({ApplicationStatus.WITHDRAWN}),
+    ApplicationStatus.ACCEPTED: frozenset({ApplicationStatus.OFFER, ApplicationStatus.WITHDRAWN}),
 }
 
 

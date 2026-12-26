@@ -355,6 +355,7 @@ async def test_invalid_transitions_return_400(
         (["rejected"], "interview"),
         (["withdrawn"], "applied"),
         (["offer"], "accepted"),
+        (["offer", "accepted"], "offer"),
         (["offer", "accepted"], "withdrawn"),
     ],
 )
@@ -672,8 +673,20 @@ async def test_stats_summary_rates_and_stale_applications(
         "Stale Interview Co",
         "Stale Applied Co",
     ]
-    assert stale_items[0]["days_since_update"] >= 19
-    assert stale_items[1]["days_since_update"] >= 14
+    assert stale_items[0]["days_since_update"] == 20
+    assert stale_items[1]["days_since_update"] == 15
+
+    # Low threshold must not clamp days_since_update down or hide actual elapsed days
+    one_day_resp = await client.get("/stats/summary?stale_days=1", headers=auth_headers)
+    assert one_day_resp.status_code == 200
+    one_day_by_company = {
+        item["company"]: item["days_since_update"]
+        for item in one_day_resp.json()["stale_applications"]
+    }
+    assert one_day_by_company["Stale Interview Co"] == 20
+    assert one_day_by_company["Stale Applied Co"] == 15
+    assert one_day_by_company["Mid Age Co"] == 9
+    assert one_day_by_company["Recent Tech Co"] == 2
 
     # Custom threshold (?stale_days=7)
     custom_resp = await client.get("/stats/summary?stale_days=7", headers=auth_headers)
@@ -693,6 +706,31 @@ async def test_stats_summary_rates_and_stale_applications(
     assert (
         await client.get("/stats/summary?stale_days=366", headers=auth_headers)
     ).status_code == 422
+
+
+async def test_stats_summary_counts_historical_events_after_withdrawn(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+) -> None:
+    created = await _create_application(client, auth_headers, company="History Co")
+    app_id = created["id"]
+
+    for next_status in ("interview", "offer", "withdrawn"):
+        resp = await client.patch(
+            f"/applications/{app_id}/status",
+            json={"status": next_status, "note": f"Moved to {next_status}"},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+    stats_resp = await client.get("/stats/summary", headers=auth_headers)
+    assert stats_resp.status_code == 200
+    stats = stats_resp.json()
+    assert stats["total"] == 1
+    assert stats["by_status"]["withdrawn"] == 1
+    assert stats["response_rate"] == 100.0
+    assert stats["offer_rate"] == 100.0
+    assert stats["stale_applications"] == []
 
 
 async def test_export_applications_csv_filters_isolation_and_formula_neutralization(

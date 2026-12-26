@@ -30,6 +30,30 @@ _ACTIVE_STALE_STATUSES = (
     ApplicationStatus.INTERVIEW,
     ApplicationStatus.TECHNICAL,
 )
+_RESPONDED_STATUSES = (
+    ApplicationStatus.INTERVIEW,
+    ApplicationStatus.TECHNICAL,
+    ApplicationStatus.OFFER,
+    ApplicationStatus.ACCEPTED,
+    ApplicationStatus.REJECTED,
+)
+_OFFER_REACHED_STATUSES = (
+    ApplicationStatus.OFFER,
+    ApplicationStatus.ACCEPTED,
+)
+
+
+async def _count_applications_ever_reached(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    statuses: tuple[ApplicationStatus, ...],
+) -> int:
+    stmt = (
+        select(func.count(func.distinct(Event.application_id)))
+        .join(Application, Application.id == Event.application_id)
+        .where(Application.user_id == user_id, Event.type.in_(statuses))
+    )
+    return int((await db.execute(stmt)).scalar_one())
 
 
 def _escape_like(value: str) -> str:
@@ -389,17 +413,10 @@ async def get_stats_summary(
         by_status[key] = int(count)
 
     total = sum(by_status.values())
-    responded = (
-        by_status["interview"]
-        + by_status["technical"]
-        + by_status["offer"]
-        + by_status["accepted"]
-        + by_status["rejected"]
-    )
+    responded = await _count_applications_ever_reached(db, user_id, _RESPONDED_STATUSES)
+    offered = await _count_applications_ever_reached(db, user_id, _OFFER_REACHED_STATUSES)
     response_rate = round((responded / total) * 100.0, 1) if total else 0.0
-    offer_rate = (
-        round(((by_status["offer"] + by_status["accepted"]) / total) * 100.0, 1) if total else 0.0
-    )
+    offer_rate = round((offered / total) * 100.0, 1) if total else 0.0
 
     today = get_today()
     start_date = today - timedelta(days=6)
@@ -452,7 +469,7 @@ async def get_stats_summary(
                 status=app.status,
                 applied_at=app.applied_at,
                 updated_at=updated_utc,
-                days_since_update=max(threshold, (now - updated_utc).days),
+                days_since_update=max(0, (now - updated_utc).days),
             )
         )
 

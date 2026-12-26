@@ -164,7 +164,7 @@ pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 | `PATCH` | `/applications/{application_id}/status` | Yes | `200` | Atomically transition status (validated; returns `409` on concurrent race) and record event |
 | `POST` | `/applications/{application_id}/events` | Yes | `201` | Add a timeline event (`type` must match current status; bumps `updated_at`) |
 | `GET` | `/applications/{application_id}/events` | Yes | `200` | List timeline events ordered newest first |
-| `GET` | `/stats/summary` | Yes | `200` | Total count, all 8 status counts, last 7 days in `DEFAULT_TIMEZONE`, `response_rate`, `offer_rate`, and `stale_applications` (`stale_days`, default `STALE_FOLLOWUP_DAYS`) |
+| `GET` | `/stats/summary` | Yes | `200` | Total count, all 8 status counts, last 7 days in `DEFAULT_TIMEZONE`, historical `response_rate` and `offer_rate` computed from the `events` table, and `stale_applications` (`stale_days`, default `STALE_FOLLOWUP_DAYS`) |
 
 ### Access Control & Ownership Isolation
 
@@ -174,7 +174,7 @@ pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 
 ### Allowed Status Transitions
 
-All new applications start with status `applied`. HireTrack supports **8 lifecycle statuses** (`applied`, `interview`, `technical`, `offer`, `accepted`, `rejected`, `ghosted`, `withdrawn`). Status changes must go through `PATCH /applications/{application_id}/status` and follow this state machine, which supports recovery from `ghosted`, `rejected`, and `withdrawn` as well as withdrawing after acceptance (invalid or same-status transitions return **`400 Bad Request`**; concurrent status updates return **`409 Conflict`**):
+All new applications start with status `applied`. HireTrack supports **8 lifecycle statuses** (`applied`, `interview`, `technical`, `offer`, `accepted`, `rejected`, `ghosted`, `withdrawn`). Status changes must go through `PATCH /applications/{application_id}/status` and follow this state machine, which supports recovery from `ghosted`, `rejected`, and `withdrawn` as well as reverting or withdrawing after acceptance (invalid or same-status transitions return **`400 Bad Request`**; concurrent status updates return **`409 Conflict`**):
 
 | Current Status | Allowed Next Statuses |
 | :--- | :--- |
@@ -185,13 +185,15 @@ All new applications start with status `applied`. HireTrack supports **8 lifecyc
 | `ghosted` | `interview`, `technical`, `offer`, `rejected`, `withdrawn` |
 | `rejected` | `applied`, `interview`, `technical`, `offer` |
 | `withdrawn` | `applied` |
-| `accepted` | `withdrawn` |
+| `accepted` | `offer`, `withdrawn` |
+
+**Historical conversion rates:** `response_rate` and `offer_rate` in `GET /stats/summary` are computed historically from distinct `application_id` rows in the `events` table rather than only the current status. An application that moved through `interview` or `offer` and later became `withdrawn` still counts toward those rates, and any accidentally selected status that is later reverted also counts because its event remains in the timeline.
 
 ### Key Configuration
 
 | Variable | Default | Purpose |
 | :--- | :--- | :--- |
-| `TRUSTED_PROXY_IPS` | `""` (`172.16.0.0/12,10.0.0.0/8` in Compose & `.env.example`) | Comma-separated IPs/CIDRs allowed to forward `X-Forwarded-For` (parsed right-to-left skipping trusted hops). Prevents shared-IP rate limits behind the Streamlit container or a reverse proxy while ignoring spoofed headers from untrusted peers. Wildcard `0.0.0.0/0` and `::/0` are rejected. |
+| `TRUSTED_PROXY_IPS` | `""` (`172.16.0.0/12,10.0.0.0/8` in Compose API & `.env.example`; `""` on Compose dashboard) | Comma-separated IPs/CIDRs allowed to forward `X-Forwarded-For` (parsed right-to-left skipping trusted hops). Both the API and the Streamlit dashboard honor `TRUSTED_PROXY_IPS` using the same right-to-left `X-Forwarded-For` walk, with the dashboard defaulting to empty so direct access never trusts spoofed forwarding headers. Wildcard `0.0.0.0/0` and `::/0` are rejected. |
 | `DEFAULT_TIMEZONE` | `UTC` | Valid IANA timezone (for example `Europe/Istanbul`) used for default `applied_at` dates and the 7-day analytics window so 00:00 to 03:00 applications record the right local calendar day. |
 | `STALE_FOLLOWUP_DAYS` | `14` | Default threshold (`1` to `365` days) before active applications (`applied`, `interview`, `technical`) appear in `stale_applications` follow-up reminders. Overridable per request with `?stale_days=...`. |
 
