@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     )
 
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/job_tracker"
-    SECRET_KEY: str = "change-me-in-production"
+    SECRET_KEY: str = "change-me-to-a-long-random-secret-key-at-least-32-chars"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     ALGORITHM: str = "HS256"
     LOG_LEVEL: str = "INFO"

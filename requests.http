@@ -1,0 +1,107 @@
+@baseUrl = http://localhost:8000
+@email = demo@example.com
+@password = StrongPass123!
+
+### Health check
+GET {{baseUrl}}/health
+
+### Unauthenticated request example (expects 401 Unauthorized)
+GET {{baseUrl}}/applications
+
+### Register a new user
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### Login and capture JWT access token
+# @name login
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{email}}",
+  "password": "{{password}}"
+}
+
+### Captured variables from previous responses
+@token = {{login.response.body.access_token}}
+
+### Get current authenticated user
+GET {{baseUrl}}/auth/me
+Authorization: Bearer {{token}}
+
+### Create a job application (status defaults to "applied")
+# @name createApplication
+POST {{baseUrl}}/applications
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "company": "Acme Corp",
+  "role": "Backend Engineer",
+  "applied_at": "2026-12-26",
+  "salary_range": "$120k - $150k",
+  "note": "Applied via company careers page",
+  "url": "https://careers.example.com/jobs/backend-engineer"
+}
+
+### Captured application ID
+@applicationId = {{createApplication.response.body.id}}
+
+### List applications (with optional filters and pagination)
+GET {{baseUrl}}/applications?status=applied&company=acme&date_from=2026-01-01&date_to=2026-12-31&page=1&page_size=20
+Authorization: Bearer {{token}}
+
+### Get application by ID
+GET {{baseUrl}}/applications/{{applicationId}}
+Authorization: Bearer {{token}}
+
+### Update application details (status changes go through PATCH /status)
+PUT {{baseUrl}}/applications/{{applicationId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "company": "Acme Corp",
+  "role": "Senior Backend Engineer",
+  "applied_at": "2026-12-26",
+  "salary_range": "$135k - $165k",
+  "note": "Role upgraded after recruiter screen",
+  "url": "https://careers.example.com/jobs/senior-backend-engineer"
+}
+
+### Update application status (enforces allowed transitions & records an event)
+PATCH {{baseUrl}}/applications/{{applicationId}}/status
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "status": "interview",
+  "note": "Scheduled 45-minute hiring manager interview"
+}
+
+### Add a timeline event to the application
+POST {{baseUrl}}/applications/{{applicationId}}/events
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "type": "technical",
+  "note": "System design round scheduled for next week"
+}
+
+### List timeline events for the application
+GET {{baseUrl}}/applications/{{applicationId}}/events
+Authorization: Bearer {{token}}
+
+### Get dashboard summary statistics
+GET {{baseUrl}}/stats/summary
+Authorization: Bearer {{token}}
+
+### Delete application
+DELETE {{baseUrl}}/applications/{{applicationId}}
+Authorization: Bearer {{token}}
