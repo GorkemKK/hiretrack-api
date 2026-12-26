@@ -75,6 +75,7 @@ Content-Type: application/json
 }
 
 ### Update application status (enforces allowed transitions & records an event)
+# Valid statuses (8): applied, interview, technical, offer, accepted, rejected, ghosted, withdrawn
 PATCH {{baseUrl}}/applications/{{applicationId}}/status
 Authorization: Bearer {{token}}
 Content-Type: application/json
@@ -98,8 +99,12 @@ Content-Type: application/json
 GET {{baseUrl}}/applications/{{applicationId}}/events
 Authorization: Bearer {{token}}
 
-### Get dashboard summary statistics
-GET {{baseUrl}}/stats/summary
+### Export filtered applications as a formula-safe CSV
+GET {{baseUrl}}/applications/export
+Authorization: Bearer {{token}}
+
+### Get dashboard summary statistics (optional stale_days threshold, default STALE_FOLLOWUP_DAYS)
+GET {{baseUrl}}/stats/summary?stale_days=14
 Authorization: Bearer {{token}}
 
 ### Delete application

@@ -12,7 +12,7 @@ RUN addgroup --gid 1001 --system app && adduser --uid 1001 --gid 1001 --system -
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py ./
+COPY __init__.py app.py constants.py api_client.py auth.py theme.py components.py ./
 COPY .streamlit/config.toml /app/.streamlit/config.toml
 RUN chown -R root:app /app && chmod -R a+rX /app
 

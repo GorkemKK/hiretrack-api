@@ -1,9 +1,12 @@
+import csv
+import io
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from enum import StrEnum
 
 from fastapi import HTTPException
 from fastapi import status as http_status
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.applications.models import ALLOWED_TRANSITIONS, Application, ApplicationStatus, Event
@@ -14,13 +17,67 @@ from app.applications.schemas import (
     ApplicationUpdate,
     DailyCount,
     EventCreate,
+    StaleApplicationSummary,
     StatsSummary,
     StatusUpdate,
+    get_today,
+)
+from app.core.config import settings
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_ACTIVE_STALE_STATUSES = (
+    ApplicationStatus.APPLIED,
+    ApplicationStatus.INTERVIEW,
+    ApplicationStatus.TECHNICAL,
 )
 
 
 def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _sanitize_csv_cell(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, StrEnum):
+        text = value.value
+    elif isinstance(value, (datetime, date)):
+        text = value.isoformat()
+    else:
+        text = str(value)
+    if text and (
+        text.startswith(_CSV_FORMULA_PREFIXES) or text.lstrip().startswith(_CSV_FORMULA_PREFIXES)
+    ):
+        return f"'{text}"
+    return text
+
+
+def _build_application_filters(
+    user_id: uuid.UUID,
+    status: ApplicationStatus | None = None,
+    company: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> list[ColumnElement[bool]]:
+    filters: list[ColumnElement[bool]] = [Application.user_id == user_id]
+    if status is not None:
+        filters.append(Application.status == status)
+    if company is not None:
+        if "\x00" in company:
+            raise HTTPException(
+                status_code=422,
+                detail="Company filter must not contain NUL bytes",
+            )
+        company_term = company.strip()
+        if company_term:
+            filters.append(
+                Application.company.ilike(f"%{_escape_like(company_term)}%", escape="\\")
+            )
+    if date_from is not None:
+        filters.append(Application.applied_at >= date_from)
+    if date_to is not None:
+        filters.append(Application.applied_at <= date_to)
+    return filters
 
 
 async def get_application_for_user(
@@ -53,7 +110,7 @@ async def create_application(
         company=payload.company,
         role=payload.role,
         status=ApplicationStatus.APPLIED,
-        applied_at=payload.applied_at or datetime.now(UTC).date(),
+        applied_at=payload.applied_at or get_today(),
         salary_range=payload.salary_range,
         note=payload.note,
         url=payload.url,
@@ -83,24 +140,13 @@ async def list_applications(
     page_size: int = 20,
 ) -> ApplicationListResponse:
     """List applications for a user with optional filters and pagination."""
-    filters = [Application.user_id == user_id]
-    if status is not None:
-        filters.append(Application.status == status)
-    if company is not None:
-        if "\x00" in company:
-            raise HTTPException(
-                status_code=422,
-                detail="Company filter must not contain NUL bytes",
-            )
-        company_term = company.strip()
-        if company_term:
-            filters.append(
-                Application.company.ilike(f"%{_escape_like(company_term)}%", escape="\\")
-            )
-    if date_from is not None:
-        filters.append(Application.applied_at >= date_from)
-    if date_to is not None:
-        filters.append(Application.applied_at <= date_to)
+    filters = _build_application_filters(
+        user_id,
+        status=status,
+        company=company,
+        date_from=date_from,
+        date_to=date_to,
+    )
 
     count_stmt = select(func.count()).select_from(Application).where(*filters)
     total = int((await db.execute(count_stmt)).scalar_one())
@@ -269,11 +315,69 @@ async def list_events(
     return list((await db.execute(stmt)).scalars().all())
 
 
+async def export_applications_csv(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    status: ApplicationStatus | None = None,
+    company: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> str:
+    """Export filtered applications for a user as a formula-safe CSV string."""
+    filters = _build_application_filters(
+        user_id,
+        status=status,
+        company=company,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    stmt = (
+        select(Application)
+        .where(*filters)
+        .order_by(Application.applied_at.desc(), Application.created_at.desc())
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow(
+        [
+            "id",
+            "company",
+            "role",
+            "status",
+            "applied_at",
+            "salary_range",
+            "url",
+            "note",
+            "created_at",
+            "updated_at",
+        ]
+    )
+    for row in rows:
+        writer.writerow(
+            [
+                _sanitize_csv_cell(row.id),
+                _sanitize_csv_cell(row.company),
+                _sanitize_csv_cell(row.role),
+                _sanitize_csv_cell(row.status),
+                _sanitize_csv_cell(row.applied_at),
+                _sanitize_csv_cell(row.salary_range),
+                _sanitize_csv_cell(row.url),
+                _sanitize_csv_cell(row.note),
+                _sanitize_csv_cell(row.created_at),
+                _sanitize_csv_cell(row.updated_at),
+            ]
+        )
+    return buffer.getvalue()
+
+
 async def get_stats_summary(
     db: AsyncSession,
     user_id: uuid.UUID,
+    stale_days: int | None = None,
 ) -> StatsSummary:
-    """Return aggregate counts by status and daily totals for the last 7 UTC days."""
+    """Return aggregate counts, conversion rates, daily totals, and stale follow-ups."""
     by_status = {member.value: 0 for member in ApplicationStatus}
     status_stmt = (
         select(Application.status, func.count())
@@ -284,7 +388,20 @@ async def get_stats_summary(
         key = row_status.value if isinstance(row_status, ApplicationStatus) else str(row_status)
         by_status[key] = int(count)
 
-    today = datetime.now(UTC).date()
+    total = sum(by_status.values())
+    responded = (
+        by_status["interview"]
+        + by_status["technical"]
+        + by_status["offer"]
+        + by_status["accepted"]
+        + by_status["rejected"]
+    )
+    response_rate = round((responded / total) * 100.0, 1) if total else 0.0
+    offer_rate = (
+        round(((by_status["offer"] + by_status["accepted"]) / total) * 100.0, 1) if total else 0.0
+    )
+
+    today = get_today()
     start_date = today - timedelta(days=6)
     daily_stmt = (
         select(Application.applied_at, func.count())
@@ -306,8 +423,45 @@ async def get_stats_summary(
         for offset in range(7)
     ]
 
+    threshold = stale_days if stale_days is not None else settings.STALE_FOLLOWUP_DAYS
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=threshold)
+    stale_stmt = (
+        select(Application)
+        .where(
+            Application.user_id == user_id,
+            Application.status.in_(_ACTIVE_STALE_STATUSES),
+            Application.updated_at <= cutoff,
+        )
+        .order_by(Application.updated_at.asc())
+        .limit(20)
+    )
+    stale_rows = (await db.execute(stale_stmt)).scalars().all()
+    stale_applications: list[StaleApplicationSummary] = []
+    for app in stale_rows:
+        updated_utc = (
+            app.updated_at.replace(tzinfo=UTC)
+            if app.updated_at.tzinfo is None
+            else app.updated_at.astimezone(UTC)
+        )
+        stale_applications.append(
+            StaleApplicationSummary(
+                id=app.id,
+                company=app.company,
+                role=app.role,
+                status=app.status,
+                applied_at=app.applied_at,
+                updated_at=updated_utc,
+                days_since_update=max(threshold, (now - updated_utc).days),
+            )
+        )
+
     return StatsSummary(
-        total=sum(by_status.values()),
+        total=total,
         by_status=by_status,
         last_7_days=last_7_days,
+        response_rate=response_rate,
+        offer_rate=offer_rate,
+        stale_days_threshold=threshold,
+        stale_applications=stale_applications,
     )

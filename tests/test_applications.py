@@ -1,3 +1,5 @@
+import csv
+import io
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -6,7 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.applications.models import ApplicationStatus, Event
+from app.applications.models import Application, ApplicationStatus, Event
 
 
 async def _create_application(
@@ -44,6 +46,7 @@ async def test_health_endpoint(client: AsyncClient) -> None:
             {"current_password": "OldPassword1!", "new_password": "NewPassword1!"},
         ),
         ("GET", "/applications", None),
+        ("GET", "/applications/export", None),
         ("POST", "/applications", {"company": "Acme", "role": "SWE"}),
         ("GET", f"/applications/{uuid.uuid4()}", None),
         ("PUT", f"/applications/{uuid.uuid4()}", {"company": "Acme", "role": "SWE"}),
@@ -244,9 +247,7 @@ async def test_pagination_and_filtering(
     assert by_percent.json()["total"] == 1
     assert [item["id"] for item in by_percent.json()["items"]] == [app3["id"]]
 
-    by_underscore = await client.get(
-        "/applications", params={"company": "_"}, headers=auth_headers
-    )
+    by_underscore = await client.get("/applications", params={"company": "_"}, headers=auth_headers)
     assert by_underscore.status_code == 200
     assert by_underscore.json()["total"] == 1
     assert [item["id"] for item in by_underscore.json()["items"]] == [app2["id"]]
@@ -312,14 +313,16 @@ async def test_valid_status_transitions_full_path(
     ("setup_path", "invalid_target"),
     [
         ([], "applied"),
+        ([], "accepted"),
         (["interview", "technical", "offer"], "interview"),
-        (["rejected"], "interview"),
-        (["rejected"], "applied"),
-        (["ghosted"], "offer"),
+        (["interview", "technical", "offer", "accepted"], "rejected"),
+        (["withdrawn"], "interview"),
+        (["withdrawn"], "offer"),
         (["ghosted"], "applied"),
+        (["rejected"], "rejected"),
     ],
 )
-async def test_invalid_same_and_terminal_transitions_return_400(
+async def test_invalid_transitions_return_400(
     client: AsyncClient,
     auth_headers: dict[str, str],
     setup_path: list[str],
@@ -342,6 +345,42 @@ async def test_invalid_same_and_terminal_transitions_return_400(
     )
     assert bad.status_code == 400
     assert "Invalid status transition" in bad.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("setup_path", "recovery_target"),
+    [
+        (["ghosted"], "interview"),
+        (["rejected"], "applied"),
+        (["rejected"], "interview"),
+        (["withdrawn"], "applied"),
+        (["offer"], "accepted"),
+        (["offer", "accepted"], "withdrawn"),
+    ],
+)
+async def test_recovery_and_accepted_withdrawn_transitions(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    setup_path: list[str],
+    recovery_target: str,
+) -> None:
+    app_data = await _create_application(client, auth_headers)
+    app_id = app_data["id"]
+    for step in setup_path:
+        resp = await client.patch(
+            f"/applications/{app_id}/status",
+            json={"status": step},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+
+    ok = await client.patch(
+        f"/applications/{app_id}/status",
+        json={"status": recovery_target, "note": f"Transitioned to {recovery_target}"},
+        headers=auth_headers,
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["status"] == recovery_target
 
 
 async def test_auto_events_manual_events_ordering_and_cascade_delete(
@@ -486,6 +525,10 @@ async def test_stats_summary_empty_and_populated(
     assert empty["total"] == 0
     assert set(empty["by_status"].keys()) == expected_statuses
     assert all(count == 0 for count in empty["by_status"].values())
+    assert empty["response_rate"] == 0.0
+    assert empty["offer_rate"] == 0.0
+    assert empty["stale_days_threshold"] == 14
+    assert empty["stale_applications"] == []
     assert [entry["date"] for entry in empty["last_7_days"]] == expected_days
     assert all(entry["count"] == 0 for entry in empty["last_7_days"])
 
@@ -536,12 +579,244 @@ async def test_stats_summary_empty_and_populated(
         "interview": 1,
         "technical": 0,
         "offer": 1,
+        "accepted": 0,
         "rejected": 1,
         "ghosted": 1,
+        "withdrawn": 0,
     }
+    assert stats["response_rate"] == 60.0
+    assert stats["offer_rate"] == 20.0
+    assert stats["stale_days_threshold"] == 14
+    assert stats["stale_applications"] == []
     daily = {entry["date"]: entry["count"] for entry in stats["last_7_days"]}
     assert list(daily.keys()) == expected_days
     assert daily[today.isoformat()] == 1
     assert daily[(today - timedelta(days=2)).isoformat()] == 1
     assert daily[(today - timedelta(days=6)).isoformat()] == 1
     assert sum(daily.values()) == 3
+
+
+async def test_stats_summary_rates_and_stale_applications(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    other_auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    now = datetime.now(UTC)
+
+    stale_applied = await _create_application(client, auth_headers, company="Stale Applied Co")
+    stale_interview = await _create_application(client, auth_headers, company="Stale Interview Co")
+    mid_age_applied = await _create_application(client, auth_headers, company="Mid Age Co")
+    recent_tech = await _create_application(client, auth_headers, company="Recent Tech Co")
+    stale_accepted = await _create_application(client, auth_headers, company="Accepted Co")
+    stale_rejected = await _create_application(client, auth_headers, company="Rejected Co")
+    stale_withdrawn = await _create_application(client, auth_headers, company="Withdrawn Co")
+    stale_ghosted = await _create_application(client, auth_headers, company="Ghosted Co")
+    other_stale = await _create_application(client, other_auth_headers, company="Other User Co")
+
+    for app_data, target in (
+        (stale_interview, "interview"),
+        (recent_tech, "technical"),
+        (stale_accepted, "offer"),
+        (stale_rejected, "rejected"),
+        (stale_withdrawn, "withdrawn"),
+        (stale_ghosted, "ghosted"),
+    ):
+        resp = await client.patch(
+            f"/applications/{app_data['id']}/status",
+            json={"status": target},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+    assert (
+        await client.patch(
+            f"/applications/{stale_accepted['id']}/status",
+            json={"status": "accepted"},
+            headers=auth_headers,
+        )
+    ).status_code == 200
+
+    # Set deterministic updated_at timestamps
+    ages_days = {
+        stale_applied["id"]: 15,
+        stale_interview["id"]: 20,
+        mid_age_applied["id"]: 9,
+        recent_tech["id"]: 2,
+        stale_accepted["id"]: 15,
+        stale_rejected["id"]: 15,
+        stale_withdrawn["id"]: 15,
+        stale_ghosted["id"]: 15,
+        other_stale["id"]: 20,
+    }
+    for raw_id, age in ages_days.items():
+        row = (
+            await db_session.execute(
+                select(Application).where(Application.id == uuid.UUID(str(raw_id)))
+            )
+        ).scalar_one()
+        row.updated_at = now - timedelta(days=age)
+    await db_session.commit()
+
+    # Default threshold (14 days)
+    default_resp = await client.get("/stats/summary", headers=auth_headers)
+    assert default_resp.status_code == 200
+    data = default_resp.json()
+    assert data["total"] == 8
+    # responded = interview(1) + technical(1) + offer(0) + accepted(1) + rejected(1) = 4
+    assert data["response_rate"] == 50.0
+    # offers = offer(0) + accepted(1) = 1
+    assert data["offer_rate"] == 12.5
+    assert data["stale_days_threshold"] == 14
+    stale_items = data["stale_applications"]
+    assert [item["company"] for item in stale_items] == [
+        "Stale Interview Co",
+        "Stale Applied Co",
+    ]
+    assert stale_items[0]["days_since_update"] >= 19
+    assert stale_items[1]["days_since_update"] >= 14
+
+    # Custom threshold (?stale_days=7)
+    custom_resp = await client.get("/stats/summary?stale_days=7", headers=auth_headers)
+    assert custom_resp.status_code == 200
+    custom = custom_resp.json()
+    assert custom["stale_days_threshold"] == 7
+    assert [item["company"] for item in custom["stale_applications"]] == [
+        "Stale Interview Co",
+        "Stale Applied Co",
+        "Mid Age Co",
+    ]
+
+    # Bounds validation
+    assert (
+        await client.get("/stats/summary?stale_days=0", headers=auth_headers)
+    ).status_code == 422
+    assert (
+        await client.get("/stats/summary?stale_days=366", headers=auth_headers)
+    ).status_code == 422
+
+
+async def test_export_applications_csv_filters_isolation_and_formula_neutralization(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    other_auth_headers: dict[str, str],
+    db_session: AsyncSession,
+) -> None:
+    today = datetime.now(UTC).date()
+    d_old = (today - timedelta(days=10)).isoformat()
+    d_recent = today.isoformat()
+
+    formula_app = await _create_application(
+        client,
+        auth_headers,
+        company="=CMD('calc')",
+        role="+1+2",
+        salary_range="-100",
+        note="@SUM(A1:A2)",
+        applied_at=d_recent,
+    )
+    leading_space_app = await _create_application(
+        client,
+        auth_headers,
+        company="Placeholder Co",
+        role="Tab\tRole",
+        note="placeholder",
+        applied_at=d_old,
+    )
+    # Bypass Pydantic whitespace stripping to verify lstrip() and control-prefix neutralization
+    db_row = (
+        await db_session.execute(
+            select(Application).where(Application.id == uuid.UUID(str(leading_space_app["id"])))
+        )
+    ).scalar_one()
+    db_row.company = "  =1+1"
+    db_row.role = "\t=CMD()"
+    db_row.note = "\r=SUM(1,2)"
+    await db_session.commit()
+
+    interview_app = await _create_application(
+        client,
+        auth_headers,
+        company="Normal Interview Co",
+        role="Backend Engineer",
+        applied_at=d_recent,
+    )
+    assert (
+        await client.patch(
+            f"/applications/{interview_app['id']}/status",
+            json={"status": "interview"},
+            headers=auth_headers,
+        )
+    ).status_code == 200
+
+    # User B application must not leak into User A CSV export
+    await _create_application(client, other_auth_headers, company="Other Secret Co")
+
+    export_resp = await client.get("/applications/export", headers=auth_headers)
+    assert export_resp.status_code == 200
+    assert export_resp.headers["content-type"].startswith("text/csv")
+    assert "charset=utf-8" in export_resp.headers["content-type"].lower()
+    assert (
+        export_resp.headers["content-disposition"]
+        == 'attachment; filename="hiretrack-applications.csv"'
+    )
+
+    reader = csv.DictReader(io.StringIO(export_resp.text))
+    assert reader.fieldnames == [
+        "id",
+        "company",
+        "role",
+        "status",
+        "applied_at",
+        "salary_range",
+        "url",
+        "note",
+        "created_at",
+        "updated_at",
+    ]
+    rows = list(reader)
+    assert len(rows) == 3
+    by_id = {row["id"]: row for row in rows}
+    assert all(row["company"] != "Other Secret Co" for row in rows)
+
+    f_row = by_id[str(formula_app["id"])]
+    assert f_row["company"] == "'=CMD('calc')"
+    assert f_row["role"] == "'+1+2"
+    assert f_row["salary_range"] == "'-100"
+    assert f_row["note"] == "'@SUM(A1:A2)"
+
+    s_row = by_id[str(leading_space_app["id"])]
+    assert s_row["company"] == "'  =1+1"
+    assert s_row["role"] == "'\t=CMD()"
+    assert s_row["note"] == "'\r=SUM(1,2)"
+
+    # Filter: status
+    by_status = await client.get("/applications/export?status=interview", headers=auth_headers)
+    assert by_status.status_code == 200
+    status_rows = list(csv.DictReader(io.StringIO(by_status.text)))
+    assert [r["company"] for r in status_rows] == ["Normal Interview Co"]
+
+    # Filter: company
+    by_company = await client.get(
+        "/applications/export", params={"company": "interview"}, headers=auth_headers
+    )
+    assert by_company.status_code == 200
+    company_rows = list(csv.DictReader(io.StringIO(by_company.text)))
+    assert [r["company"] for r in company_rows] == ["Normal Interview Co"]
+
+    # Filter: date_from / date_to
+    by_dates = await client.get(
+        "/applications/export",
+        params={"date_from": d_old, "date_to": d_old},
+        headers=auth_headers,
+    )
+    assert by_dates.status_code == 200
+    date_rows = list(csv.DictReader(io.StringIO(by_dates.text)))
+    assert [r["id"] for r in date_rows] == [str(leading_space_app["id"])]
+
+    # Invalid date range -> 422
+    bad_dates = await client.get(
+        "/applications/export",
+        params={"date_from": d_recent, "date_to": d_old},
+        headers=auth_headers,
+    )
+    assert bad_dates.status_code == 422

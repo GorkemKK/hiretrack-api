@@ -1,7 +1,9 @@
+import ipaddress
 import math
 import threading
 import time
 from collections import OrderedDict, deque
+from functools import lru_cache
 
 from fastapi import HTTPException, Request, status
 
@@ -93,6 +95,52 @@ def enforce_rate_limit(key: str, limit: int, window_seconds: int) -> None:
         )
 
 
+@lru_cache(maxsize=16)
+def _parse_trusted_networks(
+    entries: tuple[str, ...],
+) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for entry in entries:
+        try:
+            networks.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            continue
+    return tuple(networks)
+
+
+def _is_trusted_proxy(ip_str: str) -> bool:
+    """Return True if ip_str falls within any configured TRUSTED_PROXY_IPS network."""
+    trusted_entries = settings.TRUSTED_PROXY_IPS
+    if not trusted_entries:
+        return False
+    try:
+        parsed_ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    networks = _parse_trusted_networks(tuple(trusted_entries))
+    return any(parsed_ip in network for network in networks)
+
+
 def get_client_ip(request: Request) -> str:
-    """Return the connecting client IP without trusting spoofable forwarding headers."""
-    return request.client.host if request.client else "unknown"
+    """Return the client IP, honoring X-Forwarded-For only from trusted proxies."""
+    peer_raw = request.client.host if request.client else "unknown"
+    if not settings.TRUSTED_PROXY_IPS or not _is_trusted_proxy(peer_raw):
+        return peer_raw
+
+    xff = request.headers.get("x-forwarded-for", "")
+    if not xff:
+        return peer_raw
+
+    for raw_part in reversed(xff.split(",")):
+        part = raw_part.strip()
+        if not part:
+            break
+        try:
+            parsed_ip = ipaddress.ip_address(part)
+        except ValueError:
+            break
+        if _is_trusted_proxy(str(parsed_ip)):
+            continue
+        return str(parsed_ip)
+
+    return peer_raw

@@ -2,21 +2,22 @@
 
 <p align="center">
   <a href="https://github.com/GorkemKK/hiretrack-api/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/GorkemKK/hiretrack-api/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/GorkemKK/hiretrack-api/releases"><img alt="Release" src="https://img.shields.io/github/v/release/GorkemKK/hiretrack-api"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white">
   <img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white">
   <img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
+  <br>
   <img alt="Streamlit" src="https://img.shields.io/badge/Streamlit-1.69-FF4B4B?logo=streamlit&logoColor=white">
   <img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white">
-  <br>
-  <img alt="Tests 123 passed" src="https://img.shields.io/badge/Tests-123%20passed-2EA44F?logo=pytest&logoColor=white">
-  <img alt="Coverage 97%" src="https://img.shields.io/badge/Coverage-97%25-2EA44F">
   <img alt="Ruff + Bandit" src="https://img.shields.io/badge/Linter-Ruff%20%2B%20Bandit-111111?logo=ruff&logoColor=FFDE4A">
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-brightgreen"></a>
-  <a href="https://github.com/GorkemKK/hiretrack-api/pulls"></a>
-  <a href="https://github.com/GorkemKK/hiretrack-api/stargazers"></a>
 </p>
 
-A full-stack job application tracking backend built with **FastAPI**, **PostgreSQL**, and async **SQLAlchemy 2**, paired with a lightweight **Streamlit** dashboard. Supports hardened JWT authentication with server-side revocation, strict per-user ownership isolation, validated status transitions with atomic concurrency protection, filtered pagination, and summary analytics.
+Track every job application from submission to offer with a hardened **FastAPI**, **PostgreSQL 16**, and async **SQLAlchemy 2** backend paired with a modular **Streamlit** dashboard. Built for real-world security and daily usability with Argon2 + revocable JWT auth, strict per-user isolation, 8-state transition validation, follow-up reminders, timezone-aware analytics, and formula-safe CSV export.
+
+<p align="center">
+  <img src="docs/dashboard.png" alt="HireTrack Dashboard" width="900">
+</p>
 
 ## Tech Stack
 
@@ -155,14 +156,15 @@ pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 | `POST` | `/auth/logout` | Yes | `204` | Revoke all active access tokens for the authenticated user (`token_version++`) |
 | `POST` | `/auth/change-password` | Yes | `204` | Change password and revoke all existing tokens (rate-limited 5/60s per user) |
 | `GET` | `/applications` | Yes | `200` | List applications (`status`, `company`, `date_from`, `date_to`, `page`, `page_size`) |
-| `POST` | `/applications` | Yes | `201` | Create application (defaults to `applied` and records initial event) |
+| `POST` | `/applications` | Yes | `201` | Create application (defaults to `applied`, local date via `DEFAULT_TIMEZONE`, records initial event) |
+| `GET` | `/applications/export` | Yes | `200` | Export filtered applications as a formula-injection safe CSV (`hiretrack-applications.csv`) |
 | `GET` | `/applications/{application_id}` | Yes | `200` | Retrieve a single application |
 | `PUT` | `/applications/{application_id}` | Yes | `200` | Update application metadata (unknown fields such as `status` return `422`) |
 | `DELETE` | `/applications/{application_id}` | Yes | `204` | Delete an application and cascade-delete its events |
 | `PATCH` | `/applications/{application_id}/status` | Yes | `200` | Atomically transition status (validated; returns `409` on concurrent race) and record event |
-| `POST` | `/applications/{application_id}/events` | Yes | `201` | Add a manual timeline event (`type` must match current status; bumps `updated_at`) |
+| `POST` | `/applications/{application_id}/events` | Yes | `201` | Add a timeline event (`type` must match current status; bumps `updated_at`) |
 | `GET` | `/applications/{application_id}/events` | Yes | `200` | List timeline events ordered newest first |
-| `GET` | `/stats/summary` | Yes | `200` | Total count, counts per status (all 6 keys), and last 7 UTC days |
+| `GET` | `/stats/summary` | Yes | `200` | Total count, all 8 status counts, last 7 days in `DEFAULT_TIMEZONE`, `response_rate`, `offer_rate`, and `stale_applications` (`stale_days`, default `STALE_FOLLOWUP_DAYS`) |
 
 ### Access Control & Ownership Isolation
 
@@ -172,20 +174,30 @@ pytest --cov=app --cov-report=term-missing --cov-fail-under=85
 
 ### Allowed Status Transitions
 
-All new applications start with status `applied`. Status changes must go through `PATCH /applications/{application_id}/status` and follow this state machine (invalid, same-status, or transitions from terminal states return **`400 Bad Request`**; concurrent status updates return **`409 Conflict`**):
+All new applications start with status `applied`. HireTrack supports **8 lifecycle statuses** (`applied`, `interview`, `technical`, `offer`, `accepted`, `rejected`, `ghosted`, `withdrawn`). Status changes must go through `PATCH /applications/{application_id}/status` and follow this state machine, which supports recovery from `ghosted`, `rejected`, and `withdrawn` as well as withdrawing after acceptance (invalid or same-status transitions return **`400 Bad Request`**; concurrent status updates return **`409 Conflict`**):
 
 | Current Status | Allowed Next Statuses |
 | :--- | :--- |
-| `applied` | `interview`, `technical`, `offer`, `rejected`, `ghosted` |
-| `interview` | `technical`, `offer`, `rejected`, `ghosted` |
-| `technical` | `interview`, `offer`, `rejected`, `ghosted` |
-| `offer` | `rejected` |
-| `rejected` | *(terminal)* |
-| `ghosted` | *(terminal)* |
+| `applied` | `interview`, `technical`, `offer`, `rejected`, `ghosted`, `withdrawn` |
+| `interview` | `technical`, `offer`, `rejected`, `ghosted`, `withdrawn` |
+| `technical` | `interview`, `offer`, `rejected`, `ghosted`, `withdrawn` |
+| `offer` | `accepted`, `rejected`, `withdrawn` |
+| `ghosted` | `interview`, `technical`, `offer`, `rejected`, `withdrawn` |
+| `rejected` | `applied`, `interview`, `technical`, `offer` |
+| `withdrawn` | `applied` |
+| `accepted` | `withdrawn` |
+
+### Key Configuration
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `TRUSTED_PROXY_IPS` | `""` (`172.16.0.0/12,10.0.0.0/8` in Compose & `.env.example`) | Comma-separated IPs/CIDRs allowed to forward `X-Forwarded-For` (parsed right-to-left skipping trusted hops). Prevents shared-IP rate limits behind the Streamlit container or a reverse proxy while ignoring spoofed headers from untrusted peers. Wildcard `0.0.0.0/0` and `::/0` are rejected. |
+| `DEFAULT_TIMEZONE` | `UTC` | Valid IANA timezone (for example `Europe/Istanbul`) used for default `applied_at` dates and the 7-day analytics window so 00:00 to 03:00 applications record the right local calendar day. |
+| `STALE_FOLLOWUP_DAYS` | `14` | Default threshold (`1` to `365` days) before active applications (`applied`, `interview`, `technical`) appear in `stale_applications` follow-up reminders. Overridable per request with `?stale_days=...`. |
 
 ## Manual API Testing (`requests.http`)
 
-A ready-to-use [`requests.http`](requests.http) file is included in the repository root for **VS Code REST Client** and **Thunder Client**. It covers the full flow end-to-end, including an unauthenticated `401` check, registration, login with automatic `@token` capture, CRUD operations, filtering/pagination, status transitions, timeline events, summary stats, password change, and logout.
+A ready-to-use [`requests.http`](requests.http) file is included in the repository root for **VS Code REST Client** and **Thunder Client**. It covers the full flow end-to-end, including an unauthenticated `401` check, registration, login with automatic `@token` capture, CRUD operations, filtering/pagination, formula-safe CSV export (`GET /applications/export`), status transitions across all 8 statuses, timeline events, summary stats with `stale_days`, password change, and logout.
 
 ## Project Structure
 
@@ -196,7 +208,7 @@ A ready-to-use [`requests.http`](requests.http) file is included in the reposito
 | `app/auth/` | User model, schemas, auth service, `/auth` routes |
 | `app/applications/` | Application/Event models, schemas, service, `/applications` & `/stats` routes |
 | `app/main.py` | FastAPI app factory, security middlewares, exception handlers |
-| `dashboard/` | Streamlit frontend + its own Dockerfile & requirements |
+| `dashboard/` | Modular Streamlit frontend (`constants.py`, `api_client.py`, `theme.py`, `auth.py`, `components.py`, `app.py`) + its own Dockerfile & requirements |
 | `tests/` | Async Pytest suite (auth, CRUD, isolation, stats, security) |
 | `.github/workflows/ci.yml` | Lint/test/audit, Postgres migrations, and Docker builds |
 | `docker-compose.yml` | Hardened PostgreSQL 16 + migrate + FastAPI + Streamlit stack |
@@ -209,11 +221,12 @@ A ready-to-use [`requests.http`](requests.http) file is included in the reposito
 | :--- | :--- |
 | **Secrets & configuration** | `SECRET_KEY` (>= 32 UTF-8 bytes) is mandatory with placeholder substrings rejected at startup, and `DATABASE_URL` is required outside Docker Compose (Compose constructs it from `POSTGRES_*` and defaults `ENV` to `dev`; set `ENV=prod` in production). `docker-compose.yml` requires both `SECRET_KEY` and `POSTGRES_PASSWORD` (URL-safe characters recommended). `.env` is excluded by both `.gitignore` and `.dockerignore`. |
 | **JWT claims & revocation** | Access tokens enforce `sub`, `iat`, `exp`, `typ="access"`, `iss="hiretrack-api"`, `aud="hiretrack-api"`, and integer `ver` matched against `users.token_version` so `POST /auth/logout` and `POST /auth/change-password` immediately invalidate all prior tokens. |
-| **Timing-safe login & rate limiting** | Login performs password verification even when the email does not exist to mitigate user enumeration. Per-IP and per-account rate limits protect `/auth/register`, `/auth/login`, and `/auth/change-password`. |
+| **Timing-safe login & rate limiting** | Timing-safe login performs Argon2 password verification even when the email does not exist to mitigate login enumeration, while `POST /auth/register` returns `409` protected by rate limiting (`3/60s` per IP). Per-IP and per-account rate limits also protect `/auth/login` and `/auth/change-password`, honoring `X-Forwarded-For` only from `TRUSTED_PROXY_IPS`. |
+| **CSV export safety** | `GET /applications/export` prefixes cells starting with formula characters (`=`, `+`, `-`, `@`, `\t`, `\r`, including after leading whitespace) with `'` to prevent spreadsheet formula injection. |
 | **Strict validation & sanitized errors** | Request schemas reject unknown fields (`extra="forbid"`), NUL bytes, oversized notes/queries, invalid date bounds, and out-of-range pagination. Validation (`422`) responses strip `input`, `ctx`, and `url` fields so sensitive inputs are never echoed back. |
 | **HTTP hardening** | `TrustedHostMiddleware`, `MaxBodySizeMiddleware` (returning `413` on oversized sized or chunked payloads), and `SecurityHeadersMiddleware` (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Cache-Control`, `Permissions-Policy`, plus `Strict-Transport-Security` in `ENV=prod`). OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are disabled when `ENV=prod`. |
 | **Container hardening** | Digest-pinned base images (`python:3.13-slim`, `postgres:16-alpine`), non-root `app` user (`1001:1001`) with `root:app`-owned `/app` and `HOME=/tmp`, pure runtime API image with dedicated one-shot `migrate` job, `read_only: true` across services (including `db`, with `/tmp` and `/var/run/postgresql` `tmpfs`), `cap_drop: ["ALL"]` (minimal `cap_add` on `db` only), `security_opt: ["no-new-privileges:true"]`, CPU/memory/`pids_limit` bounds, `json-file` log rotation, segmented `frontend`/`backend` (`internal: true`) networks isolating `dashboard` from `db`, and loopback-only host bindings (`127.0.0.1:8000`, `127.0.0.1:8501`). |
-| **Production deployment note** | Terminate TLS at a reverse proxy (e.g., Nginx, Caddy, or Traefik) in front of the API and dashboard, and consider storing session tokens in `HttpOnly`, `Secure`, `SameSite=Lax`/`Strict` cookies at the proxy/frontend boundary for browser-facing deployments. |
+| **Scaling & production notes** | The in-memory rate limiter is single-instance; use Redis or another shared store for multi-worker or multi-replica deployments. Terminate TLS at a reverse proxy (e.g., Nginx, Caddy, or Traefik) in front of the API and dashboard, configure `TRUSTED_PROXY_IPS` to match only your proxy subnet, and consider storing session tokens in `HttpOnly`, `Secure`, `SameSite=Lax`/`Strict` cookies at the proxy/frontend boundary for browser-facing deployments. |
 
 ## CI Pipeline
 
@@ -224,10 +237,6 @@ The GitHub Actions workflow ([`.github/workflows/ci.yml`](.github/workflows/ci.y
 3. **`docker-build`**: Depends on both upstream jobs and unconditionally builds both the API (`Dockerfile`) and dashboard (`./dashboard/Dockerfile`) images.
 
 ## Demo
-
-### Streamlit Dashboard (TextHyper Theme)
-
-![HireTrack Dashboard](docs/dashboard.png)
 
 ### FastAPI Swagger UI
 

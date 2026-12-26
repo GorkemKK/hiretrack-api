@@ -1,0 +1,1 @@
+"""HireTrack Streamlit dashboard package."""

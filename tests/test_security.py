@@ -13,13 +13,14 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.dml import Update
 from sqlalchemy.sql.selectable import Select
+from starlette.requests import Request
 from starlette.types import Message, Receive, Scope, Send
 
 from app.applications.models import Application, Event
 from app.auth import service as auth_service
 from app.auth.models import User
 from app.core.config import Settings, settings
-from app.core.rate_limit import RateLimiter
+from app.core.rate_limit import RateLimiter, get_client_ip
 from app.core.security import (
     TOKEN_AUDIENCE,
     TOKEN_ISSUER,
@@ -74,6 +75,152 @@ def test_settings_rejects_missing_database_url(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("DATABASE_URL", raising=False)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, SECRET_KEY=VALID_SECRET)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize("bad_url", ["", "   ", "\t\n"])
+def test_settings_rejects_empty_or_blank_database_url(bad_url: str) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, DATABASE_URL=bad_url, SECRET_KEY=VALID_SECRET)
+
+
+def test_settings_trusted_proxy_ips_validation() -> None:
+    for empty_value in (None, "", "   "):
+        cfg = Settings(
+            _env_file=None,
+            SECRET_KEY=VALID_SECRET,
+            TRUSTED_PROXY_IPS=empty_value,  # type: ignore[arg-type]
+        )
+        assert cfg.TRUSTED_PROXY_IPS == []
+
+    csv_cfg = Settings(
+        _env_file=None,
+        SECRET_KEY=VALID_SECRET,
+        TRUSTED_PROXY_IPS="127.0.0.1, 172.16.0.0/12",  # type: ignore[arg-type]
+    )
+    assert csv_cfg.TRUSTED_PROXY_IPS == ["127.0.0.1/32", "172.16.0.0/12"]
+
+    list_cfg = Settings(
+        _env_file=None,
+        SECRET_KEY=VALID_SECRET,
+        TRUSTED_PROXY_IPS=["10.0.0.5", "192.168.1.0/24"],
+    )
+    assert list_cfg.TRUSTED_PROXY_IPS == ["10.0.0.5/32", "192.168.1.0/24"]
+
+    json_cfg = Settings(
+        _env_file=None,
+        SECRET_KEY=VALID_SECRET,
+        TRUSTED_PROXY_IPS='["10.0.0.1", "172.16.0.0/12"]',  # type: ignore[arg-type]
+    )
+    assert json_cfg.TRUSTED_PROXY_IPS == ["10.0.0.1/32", "172.16.0.0/12"]
+
+    for invalid in (
+        "0.0.0.0/0",
+        "::/0",
+        "not-a-cidr",
+        "127.0.0.1, ",
+        "127.0.0.1, invalid",
+        '{"not": "a list"}',
+        123,
+        ["127.0.0.1", 123],
+        ["0.0.0.0/0"],
+        ["::/0"],
+    ):
+        with pytest.raises(ValidationError):
+            Settings(
+                _env_file=None,
+                SECRET_KEY=VALID_SECRET,
+                TRUSTED_PROXY_IPS=invalid,  # type: ignore[arg-type]
+            )
+
+
+def test_settings_default_timezone_validation() -> None:
+    cfg = Settings(_env_file=None, SECRET_KEY=VALID_SECRET, DEFAULT_TIMEZONE="Europe/Istanbul")
+    assert cfg.DEFAULT_TIMEZONE == "Europe/Istanbul"
+
+    for bad_tz in ("Mars/Olympus", "", "   ", "Invalid/Timezone"):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, SECRET_KEY=VALID_SECRET, DEFAULT_TIMEZONE=bad_tz)
+
+
+@pytest.mark.parametrize("bad_days", [0, -1, 366])
+def test_settings_stale_followup_days_bounds(bad_days: int) -> None:
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, SECRET_KEY=VALID_SECRET, STALE_FOLLOWUP_DAYS=bad_days)
+
+
+def _make_proxy_request(peer_host: str, xff: str | None = None) -> Request:
+    headers: list[tuple[bytes, bytes]] = []
+    if xff is not None:
+        headers.append((b"x-forwarded-for", xff.encode("latin-1")))
+    scope: Scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/health",
+        "headers": headers,
+        "client": (peer_host, 12345),
+    }
+    return Request(scope)
+
+
+def test_get_client_ip_trusted_proxy_handling(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No trusted proxies configured -> ignore X-Forwarded-For
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", [])
+    req = _make_proxy_request("203.0.113.5", "1.2.3.4")
+    assert get_client_ip(req) == "203.0.113.5"
+
+    # Untrusted peer sending X-Forwarded-For -> ignored
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", ["127.0.0.1/32", "172.16.0.0/12"])
+    untrusted = _make_proxy_request("203.0.113.5", "1.2.3.4")
+    assert get_client_ip(untrusted) == "203.0.113.5"
+
+    # Trusted peer with spoofed leftmost IP -> rightmost non-trusted IP wins
+    spoofed = _make_proxy_request("127.0.0.1", "1.2.3.4, 203.0.113.10")
+    assert get_client_ip(spoofed) == "203.0.113.10"
+
+    # Multi-hop trusted proxies -> skips trusted hops right-to-left
+    multi_hop = _make_proxy_request("172.18.0.5", "1.2.3.4, 198.51.100.7, 172.18.0.2")
+    assert get_client_ip(multi_hop) == "198.51.100.7"
+
+    # Invalid IP in X-Forwarded-For -> falls back to peer
+    assert get_client_ip(_make_proxy_request("127.0.0.1", "not-an-ip")) == "127.0.0.1"
+    assert get_client_ip(_make_proxy_request("127.0.0.1", "203.0.113.10, bad")) == "127.0.0.1"
+
+    # All hops trusted or empty -> falls back to peer
+    assert get_client_ip(_make_proxy_request("127.0.0.1", "127.0.0.1, 172.16.0.1")) == "127.0.0.1"
+    assert get_client_ip(_make_proxy_request("127.0.0.1", "")) == "127.0.0.1"
+    assert get_client_ip(_make_proxy_request("127.0.0.1", None)) == "127.0.0.1"
+
+
+async def test_rate_limit_independent_buckets_via_trusted_proxy(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "TRUSTED_PROXY_IPS", ["127.0.0.1/32"])
+
+    for idx in range(3):
+        resp = await client.post(
+            "/auth/register",
+            json={"email": f"p1_{idx}@example.com", "password": "StrongPassword123!"},
+            headers={"X-Forwarded-For": "198.51.100.1"},
+        )
+        assert resp.status_code == 201, resp.text
+
+    # 4th total request comes from a different forwarded client IP -> succeeds (independent bucket)
+    second_ip_resp = await client.post(
+        "/auth/register",
+        json={"email": "p2_0@example.com", "password": "StrongPassword123!"},
+        headers={"X-Forwarded-For": "198.51.100.2"},
+    )
+    assert second_ip_resp.status_code == 201, second_ip_resp.text
+
+    # First client IP is now rate limited
+    limited = await client.post(
+        "/auth/register",
+        json={"email": "p1_3@example.com", "password": "StrongPassword123!"},
+        headers={"X-Forwarded-For": "198.51.100.1"},
+    )
+    assert limited.status_code == 429
 
 
 def test_settings_rejects_missing_secret_key(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -824,10 +971,7 @@ async def test_prod_app_disables_docs_and_sets_hsts() -> None:
     async with AsyncClient(transport=transport, base_url="https://api.example.com") as prod_client:
         health = await prod_client.get("/health")
         assert health.status_code == 200
-        assert (
-            health.headers["Strict-Transport-Security"]
-            == "max-age=31536000; includeSubDomains"
-        )
+        assert health.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
         assert (
             health.headers["Content-Security-Policy"]
             == "default-src 'none'; frame-ancestors 'none'"
@@ -863,8 +1007,7 @@ async def test_security_headers_present_on_unhandled_500_response(env: str) -> N
     assert response.headers["Permissions-Policy"] == "geolocation=(), microphone=(), camera=()"
     if env == "prod":
         assert (
-            response.headers["Strict-Transport-Security"]
-            == "max-age=31536000; includeSubDomains"
+            response.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
         )
         assert (
             response.headers["Content-Security-Policy"]

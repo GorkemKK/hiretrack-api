@@ -80,6 +80,9 @@ services:
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       ALGORITHM: ${ALGORITHM:-HS256}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,api}
+      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-172.16.0.0/12,10.0.0.0/8}
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-UTC}
+      STALE_FOLLOWUP_DAYS: ${STALE_FOLLOWUP_DAYS:-14}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
@@ -119,6 +122,7 @@ services:
         condition: service_healthy
     environment:
       API_BASE_URL: http://api:8000
+      DEFAULT_TIMEZONE: ${DEFAULT_TIMEZONE:-UTC}
     ports:
       - "127.0.0.1:8501:8501"
     read_only: true

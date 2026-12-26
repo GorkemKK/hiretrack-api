@@ -23,8 +23,10 @@ class ApplicationStatus(StrEnum):
     INTERVIEW = "interview"
     TECHNICAL = "technical"
     OFFER = "offer"
+    ACCEPTED = "accepted"
     REJECTED = "rejected"
     GHOSTED = "ghosted"
+    WITHDRAWN = "withdrawn"
 
 
 def _status_values(enum_cls: type[ApplicationStatus]) -> list[str]:
@@ -39,6 +41,7 @@ ALLOWED_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
             ApplicationStatus.OFFER,
             ApplicationStatus.REJECTED,
             ApplicationStatus.GHOSTED,
+            ApplicationStatus.WITHDRAWN,
         }
     ),
     ApplicationStatus.INTERVIEW: frozenset(
@@ -47,6 +50,7 @@ ALLOWED_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
             ApplicationStatus.OFFER,
             ApplicationStatus.REJECTED,
             ApplicationStatus.GHOSTED,
+            ApplicationStatus.WITHDRAWN,
         }
     ),
     ApplicationStatus.TECHNICAL: frozenset(
@@ -55,11 +59,35 @@ ALLOWED_TRANSITIONS: dict[ApplicationStatus, frozenset[ApplicationStatus]] = {
             ApplicationStatus.OFFER,
             ApplicationStatus.REJECTED,
             ApplicationStatus.GHOSTED,
+            ApplicationStatus.WITHDRAWN,
         }
     ),
-    ApplicationStatus.OFFER: frozenset({ApplicationStatus.REJECTED}),
-    ApplicationStatus.REJECTED: frozenset(),
-    ApplicationStatus.GHOSTED: frozenset(),
+    ApplicationStatus.OFFER: frozenset(
+        {
+            ApplicationStatus.ACCEPTED,
+            ApplicationStatus.REJECTED,
+            ApplicationStatus.WITHDRAWN,
+        }
+    ),
+    ApplicationStatus.GHOSTED: frozenset(
+        {
+            ApplicationStatus.INTERVIEW,
+            ApplicationStatus.TECHNICAL,
+            ApplicationStatus.OFFER,
+            ApplicationStatus.REJECTED,
+            ApplicationStatus.WITHDRAWN,
+        }
+    ),
+    ApplicationStatus.REJECTED: frozenset(
+        {
+            ApplicationStatus.APPLIED,
+            ApplicationStatus.INTERVIEW,
+            ApplicationStatus.TECHNICAL,
+            ApplicationStatus.OFFER,
+        }
+    ),
+    ApplicationStatus.WITHDRAWN: frozenset({ApplicationStatus.APPLIED}),
+    ApplicationStatus.ACCEPTED: frozenset({ApplicationStatus.WITHDRAWN}),
 }
 
 

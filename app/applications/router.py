@@ -63,6 +63,35 @@ async def create_application_endpoint(
     return ApplicationResponse.model_validate(application)
 
 
+@router.get("/export")
+async def export_applications_endpoint(
+    status: ApplicationStatus | None = None,
+    company: str | None = Query(None, max_length=200),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=422,
+            detail="date_from must not be after date_to",
+        )
+    csv_body = await service.export_applications_csv(
+        db,
+        user_id=current_user.id,
+        status=status,
+        company=company,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    return Response(
+        content=csv_body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="hiretrack-applications.csv"'},
+    )
+
+
 @router.get("/{application_id}", response_model=ApplicationResponse)
 async def get_application_endpoint(
     application_id: uuid.UUID,
@@ -159,7 +188,8 @@ async def list_events_endpoint(
 
 @stats_router.get("/summary", response_model=StatsSummary)
 async def stats_summary_endpoint(
+    stale_days: int | None = Query(default=None, ge=1, le=365),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StatsSummary:
-    return await service.get_stats_summary(db, user_id=current_user.id)
+    return await service.get_stats_summary(db, user_id=current_user.id, stale_days=stale_days)

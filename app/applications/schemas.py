@@ -1,12 +1,19 @@
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from app.applications.models import ApplicationStatus
+from app.core.config import settings
 
 _HTTP_URL_ADAPTER = TypeAdapter(AnyHttpUrl)
 _MIN_APPLIED_DATE = date(1970, 1, 1)
+
+
+def get_today() -> date:
+    """Return the current calendar date in the configured application timezone."""
+    return datetime.now(ZoneInfo(settings.DEFAULT_TIMEZONE)).date()
 
 
 def _reject_nul_byte(value: str | None) -> str | None:
@@ -35,7 +42,7 @@ class _ApplicationBase(BaseModel):
     def validate_applied_at(cls, value: date | None) -> date | None:
         if value is None:
             return None
-        max_date = datetime.now(UTC).date() + timedelta(days=1)
+        max_date = get_today() + timedelta(days=1)
         if value < _MIN_APPLIED_DATE or value > max_date:
             raise ValueError(
                 f"applied_at must be between {_MIN_APPLIED_DATE.isoformat()} "
@@ -134,9 +141,27 @@ class DailyCount(BaseModel):
     count: int
 
 
+class StaleApplicationSummary(BaseModel):
+    """Active application awaiting follow-up beyond the stale threshold."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    company: str
+    role: str
+    status: ApplicationStatus
+    applied_at: date
+    updated_at: datetime
+    days_since_update: int
+
+
 class StatsSummary(BaseModel):
     """Aggregated application statistics for the current user."""
 
     total: int
     by_status: dict[str, int]
     last_7_days: list[DailyCount]
+    response_rate: float
+    offer_rate: float
+    stale_days_threshold: int
+    stale_applications: list[StaleApplicationSummary]
